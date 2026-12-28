@@ -891,6 +891,7 @@ function CitizenPollCard({
           onLoginRequired={onCitizenLoginRequired}
           ownerOfficialId={ownerOfficialId}
           ownerKind={null}
+          viewerIsPollCreator={isMine}
           archived={archived}
         />
       )}

@@ -1034,6 +1034,7 @@ export default function FeedCard({
             // page-owner context the thread itself doesn't have).
             ownerOfficialId={card.official_id || null}
             ownerKind={card.kind || null}
+            viewerIsPollCreator={kind === 'poll' && !!viewer.is_author}
           />
         </div>
       )}
