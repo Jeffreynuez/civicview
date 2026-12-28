@@ -59,6 +59,11 @@ def main() -> int:
         statements[0] += 1
 
     t0 = datetime(2026, 9, 1, 12, 0, 0)
+    # The page dates below are real ones (a candidate who lost the
+    # August primary is archived three months after certification and leaves the
+    # feed), so the app's clock stays at t0 too (2026-12-28).
+    from app.services import page_lifecycle
+    page_lifecycle.today_et = lambda: t0.date()
     tick = [0]
 
     def ts():
