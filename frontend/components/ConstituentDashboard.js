@@ -27,6 +27,7 @@ import { useViewerGeo } from './bills/BillScope';
 import ActivityArchive from './ActivityArchive';
 import { fetchMyCitizenPolls, closeCitizenPoll, fetchSaved, fetchPollsFeed, fetchPostsFeed, fetchPagePosts, saveStartPage, fetchDigestPreview, saveContactEmail, dismissContactEmailPrompt, fetchCitizenDashboard } from '../lib/pagesApi';
 import { notificationLink, openDeepLink, pollDeepLink, postDeepLink } from '../lib/deepLinks';
+import { replyPhrase } from '../lib/replyText';
 import { refreshCitizenAuth } from '../lib/citizenAuth';
 import FeedCard from './polls/FeedCard';
 import HiddenByModeration from './HiddenByModeration';
@@ -612,7 +613,7 @@ function recentItemFromNotification(n) {
         title: 'Scheduled an upcoming event', body: p.title || p.preview || null };
     case 'reply':
       return { ...base, kind: 'reply',
-        title: `${p.replier_name || 'Someone'} replied to your comment`, body: p.preview || null };
+        title: `${p.replier_name || 'Someone'} ${replyPhrase(p)}`, body: p.preview || null };
     case 'poll_results':
       return { ...base, kind: 'voted', title: 'Results are in for a poll you voted in',
         body: p.question || null };

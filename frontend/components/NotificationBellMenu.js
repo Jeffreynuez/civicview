@@ -26,6 +26,7 @@ import { useCitizenAuth } from '@/lib/citizenAuth';
 import { useCandidateAuth } from '@/lib/candidateAuth';
 import { takeNotificationsOpenRequest } from '@/lib/notificationsOpen';
 import { notificationLink, openDeepLink } from '@/lib/deepLinks';
+import { replyPhrase } from '@/lib/replyText';
 import LifecycleNotice, { LIFECYCLE_KINDS } from './LifecycleNotice';
 import ElectionReminderNotice from './ElectionReminderNotice';
 // The settings list (2026-10-17): one dropdown per kind of alert, then
@@ -440,7 +441,7 @@ export default function NotificationBellMenu() {
                         ) : (
                           <>
                             <span style={{ fontWeight: 800 }}>{p.replier_name || 'Someone'}</span>
-                            {' '}replied to your comment
+                            {' '}{replyPhrase(p)}
                           </>
                         )}
                       </div>
