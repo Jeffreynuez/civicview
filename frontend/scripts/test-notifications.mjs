@@ -152,7 +152,47 @@ await check('3 a reply says whose conversation it is', () => {
   assert.ok(server.includes('replied in your conversation') && server.includes('replied to your comment'));
 });
 
+await check('3 guests in a conversation: one wording for the bell and the push', () => {
+  const line = (kind, p) => { const t = replies.conversationNotice(kind, p); return `${t.who} ${t.text}`; };
+  assert.equal(line('reply', { replier_name: 'Ben Demo' }), 'Ben Demo replied to your comment');
+  assert.equal(line('reply', { replier_name: 'Ben Demo', count: 3 }), '3 new replies in your conversation');
+  assert.equal(replies.conversationNotice('reply', { replier_name: 'Ben Demo', count: 3 }).latest, 'Ben Demo');
+  assert.equal(line('guest_request', { name: 'Cal Demo', count: 1 }), 'Cal Demo asked to join your conversation');
+  assert.equal(line('guest_request', { name: 'Cal Demo', count: 4 }), '4 people asked to join your conversation');
+  assert.equal(line('guest_accepted', { name: 'Ben Demo' }), "You're in: Ben Demo accepted your request");
+  assert.equal(line('guest_invite', { name: 'Ben Demo' }), 'Ben Demo invited you to a conversation');
+  assert.equal(replies.conversationNotice('tracked_post', {}), null);
+  const server = readFileSync(path.join(root, '../backend/app/services/notifications_inapp.py'), 'utf8');
+  for (const words of ['new replies in your conversation', 'asked to join your conversation',
+    'people asked to join your conversation', "You're in: ", 'accepted your request', 'invited you to a conversation']) {
+    assert.ok(server.includes(words), words);
+  }
+});
+await check('3 an invitation offers Join only while it is open', () => {
+  const now = Date.parse('2026-12-28T12:00:00Z');
+  assert.equal(replies.inviteState({ state: 'open', expires_at: '2026-12-28T12:00:01.5' }, now), 'open');
+  assert.equal(replies.inviteState({ state: 'open', expires_at: '2026-12-28T11:59:59' }, now), 'closed');
+  assert.equal(replies.inviteState({ state: 'joined', expires_at: '2027-01-01T00:00:00' }, now), 'joined');
+  assert.equal(replies.inviteState({}, now), 'closed');
+});
+await check('4 invitations are one switch, on or off', () => {
+  assert.deepEqual(prefs.GUEST_INVITES_ROW.choices, ['on', 'off']);
+  assert.equal(prefs.GUEST_INVITES_ROW.key, 'guest_invites');
+});
+
 const links = await load('lib/deepLinks.js');
+await check('3 a conversation opens at its comment, and the page reads it back', () => {
+  for (const kind of replies.CONVERSATION_KINDS) {
+    assert.equal(links.notificationLink(kind, { official_id: 'X1', post_id: 9, conversation: 'post-34' }), '/?page=X1#post-9-c34');
+    assert.equal(links.notificationLink(kind, { official_id: 'X1', poll_id: 4, conversation: 'poll-7' }), '/?page=X1#poll-4-c7');
+    assert.equal(links.notificationLink(kind, { official_id: 'X1', post_id: 9, conversation: '"><b>' }), '/?page=X1#post-9');
+  }
+  assert.deepEqual(links.readDeepHash('#post-9-c34'), { surface: 'post', id: '9', commentId: 34 });
+  assert.deepEqual(links.readDeepHash('#poll-4-c7'), { surface: 'poll', id: '4', commentId: 7 });
+  assert.deepEqual(links.readDeepHash('#post-9'), { surface: 'post', id: '9', commentId: null });
+  assert.equal(links.readDeepHash('#moderation'), null);
+  assert.equal(links.readDeepHash(''), null);
+});
 await check('3 each kind opens the right place', () => {
   assert.equal(links.notificationLink('tracked_post', { official_id: 'X1', post_id: 9 }), '/?page=X1#post-9');
   assert.equal(links.notificationLink('tracked_event', { official_id: 'X1', event_id: 3 }), '/?page=X1');
@@ -373,6 +413,10 @@ await check('6 the worker opens the same link as the bell for every kind', () =>
     ['tracked_event', { official_id: 'X1', event_id: 3 }],
     ['reply', { official_id: 'X1', post_id: 9 }],
     ['reply', { official_id: 'X1', poll_id: 4 }],
+    ['reply', { official_id: 'X1', post_id: 9, conversation: 'post-34' }],
+    ['guest_request', { official_id: 'X1', post_id: 9, conversation: 'post-34' }],
+    ['guest_accepted', { official_id: 'X1', poll_id: 4, conversation: 'poll-7' }],
+    ['guest_invite', { official_id: '', poll_id: 4, conversation: 'poll-7' }],
     ['poll_results', { official_id: 'X1', poll_id: 4, post_id: 9 }],
     ['poll_results', { official_id: 'X1', poll_id: 4 }],
     ['poll_results', { official_id: '', poll_id: 4 }],

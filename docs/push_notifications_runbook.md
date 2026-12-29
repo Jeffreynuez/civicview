@@ -14,13 +14,26 @@ push is only the interruption.
 | --- | --- | --- | --- | --- |
 | `tracked_post` | an official you track posts (a post or a poll) | signed-in trackers, and signed-out devices tracking the page | Officials you track | the post (`/?page=<id>#post-<id>`) |
 | `tracked_event` | an official you track schedules an event | signed-in trackers | Events | the page |
-| `reply` | someone replies to your comment on a post or a citizen poll | citizens only (never reps or candidates: Jeffrey, 2026-07-26) | Replies | the post, or the poll (`#poll-<id>`) |
+| `reply` | someone replies to your comment on a post or a citizen poll | citizens only (never reps or candidates: Jeffrey, 2026-07-26) | Replies | the conversation: the post or poll with its comments open at it (`#post-<id>-c<comment>`, `#poll-<id>-c<comment>`) |
+| `guest_request` | a citizen asks to join a conversation you are a side of (2026-12-28) | citizens only; an official or candidate gets the bell row | Replies | the conversation |
+| `guest_accepted` | your request to join was accepted | the person who asked | Replies | the conversation |
+| `guest_invite` | someone invited you to a conversation | the person invited; the bell row has Join and No thanks | Replies | the conversation |
 | `bill_update` | the daily pass finds something new on a federal bill you track | signed-in trackers | Bill updates | My Tracked (`/?open=tracked`) |
 | `poll_results` | a poll you voted in closes | citizens who voted | Poll results | the poll |
 | `page_change` / `page_changes` | a page you track changed (left office, campaign ended, took office); several in one run become one push | signed-in trackers | Changes to pages you track | the page, or the bell for several |
 | `tracked_summary` | a daily or weekly summary, or the end of quiet hours | the device the updates were held for | Summaries | the bell; a signed-out device opens the newest update's page |
 | `election_reminder` | a voting deadline or Election Day | citizens in covered states and anyone tracking the election | Election reminders | the state |
 | `test` | admin "Send me a test push" | the admin's own devices | Officials you track | nothing |
+
+**One conversation, one notification** (2026-12-28). Unread replies in
+one conversation share one bell row ("3 new replies in your
+conversation") and one notification that updates (tag
+`reply-post-<comment>`), and so do unread requests to join. Once the row
+is read, the next one starts a new row. A request accepted by either
+side, withdrawn, or passed on by a side leaves that side's row. Nobody is
+told about a no, a lapse or a removal. Rules and wording:
+`services/conversations.py`, `notifications_inapp.py` (`emit_guest_*`,
+`guest_push_text`) and `lib/replyText.js`.
 
 Every tap marks the person's bell row read (the push carries its
 `notification_id`). The table of where each kind opens is
@@ -45,7 +58,13 @@ settings, Notifications (`components/NotificationSettings.js`):
 | Poll results | Bell and push, Bell only, Off | Bell and push |
 | Election reminders | Bell, push and email; Bell and push; Bell and email; Bell only; Off | Bell and push |
 | Changes to pages you track | Bell, push and email; Bell and push; Bell and email; Bell only | Bell, push and email |
+| Conversation invitations | On, Off | On |
 | Weekly email digest | Off, Saturday mornings | Off |
+
+Conversation invitations (`citizen_accounts.guest_invites_off_at`, set
+through the same `PATCH` as `guest_invites`) only decides whether the
+person can be invited. Where an invitation arrives follows Replies to
+your comments. The row is left out while `GUEST_REPLIES_ENABLED` is false.
 
 Then Quiet hours, Push alerts (timing) and, in the app, Notification
 details.
@@ -97,7 +116,8 @@ details.
   group per channel with a summary once 3 or more are in the tray
   (counting the one just posted; it lists who posted only when details
   are shown), and a tag (`event-<id>`, `bill-<key>`, `poll-<id>`,
-  `page-<id>`, `election-<id>`, `summary`) so a newer one replaces the
+  `page-<id>`, `election-<id>`, `reply-<conversation>`,
+  `guest_request-<conversation>`, `summary`) so a newer one replaces the
   older.
 - Older builds (1.1.0, versionCode 4) and devices that never sent a build
   get FCM's standard notification message with `channel_id`, `tag` and
@@ -119,7 +139,7 @@ off) sends who posted and what.
 | --- | --- |
 | Officials you track | New update from an official you track |
 | Events | New event from an official you track |
-| Replies | New reply to your comment, or New reply in your conversation (you are in it, but the comment is someone else's) |
+| Replies | New reply to your comment, or New reply in your conversation (you are in it, but the comment is someone else's), or New replies in your conversation (several unread); for guests: New request to join your conversation, Your request to join was accepted, You're invited to a conversation |
 | Bill updates | Update on a bill you track |
 | Poll results | Results are in for a poll you voted in |
 | Election reminders | Election reminder |
@@ -409,8 +429,9 @@ shared, App functionality, optional. Changes to make for 1.2.0:
    the app: Settings shows "Notifications are off" with Open settings;
    tap it, Android's page opens; turn them on, switch back: "Push is on".
 8. Replies: from another account reply to your comment on a post, and on
-   a citizen poll: each pops up in Replies; the tap opens the post or the
-   poll card.
+   a citizen poll: each pops up in Replies; the tap opens the comments
+   at that conversation. Reply again before opening it: the same
+   notification updates to "2 new replies in your conversation".
 9. Events: schedule an event on the page: it arrives in Events and opens
    the page.
 10. Poll results: vote in a citizen poll that closes in a few minutes;

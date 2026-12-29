@@ -251,6 +251,11 @@ def _keyed_rows(kind: AccountKind, account_id: int, email: Optional[str]):
         # Bill updates already delivered (2026-10-17).
         from app.models.pages import BillUpdateDelivery
         specs.append((BillUpdateDelivery, [BillUpdateDelivery.citizen_id == account_id]))
+        # Their requests, invitations and places as a guest (2026-12-28).
+        # The foreign keys cascade on Postgres; the same reason as the
+        # bill reactions above.
+        from app.models.pages import ConversationGuest
+        specs.append((ConversationGuest, [ConversationGuest.citizen_id == account_id]))
     return specs
 
 
@@ -507,8 +512,10 @@ def purge_orphaned_account_rows(db: Optional[Session] = None) -> dict:
         )
         if n:
             totals["push_held_items:web"] = n
-        from app.models.pages import BillUpdateDelivery, ElectionReminderDelivery, ElectionReminderStop
-        for model in (ElectionReminderDelivery, ElectionReminderStop, BillUpdateDelivery):
+        from app.models.pages import (
+            BillUpdateDelivery, ConversationGuest, ElectionReminderDelivery, ElectionReminderStop,
+        )
+        for model in (ElectionReminderDelivery, ElectionReminderStop, BillUpdateDelivery, ConversationGuest):
             n = (
                 db.query(model)
                 .filter(~model.citizen_id.in_(db.query(CitizenAccount.id)))

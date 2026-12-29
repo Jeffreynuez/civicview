@@ -51,8 +51,8 @@ export async function setAlertSetting(row, value) {
   const before = cache;
   if (cache) {
     // Optimistic, so the dropdown answers at once.
-    cache = row === 'digest'
-      ? { ...cache, digest: value }
+    cache = row === 'digest' || row === 'guest_invites'
+      ? { ...cache, [row]: value }
       : { ...cache, settings: { ...cache.settings, [row]: value } };
     notify();
   }

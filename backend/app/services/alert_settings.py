@@ -9,7 +9,8 @@ arrives: the bell, a push to the person's phones, an email.
 
   officials     Officials you track (their posts and polls)
   events        Events (officials you track scheduling one)
-  replies       Replies to your comments
+  replies       Replies to your comments, and conversations you are in
+                (replies, requests to join, invitations, 2026-12-28)
   bills         Bill updates (federal bills you track, Congress.gov)
   poll_results  Poll results (a poll you voted in closed)
   elections     Election reminders

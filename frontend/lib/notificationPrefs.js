@@ -48,7 +48,7 @@ export const PREF_SCHEMA = {
 export const ALERT_ROWS = [
   { key: 'officials', label: 'Officials you track', hint: 'Their posts and polls', channel: 'officials' },
   { key: 'events', label: 'Events', hint: 'Scheduled by officials you track', channel: 'events' },
-  { key: 'replies', label: 'Replies to your comments', hint: null, channel: 'replies' },
+  { key: 'replies', label: 'Replies to your comments', hint: 'And conversations you are in, with requests to join', channel: 'replies' },
   { key: 'bills', label: 'Bill updates', hint: 'Federal bills you track, from Congress.gov', channel: 'bills' },
   { key: 'poll_results', label: 'Poll results', hint: 'When a poll you voted in closes', channel: 'poll_results' },
   { key: 'elections', label: 'Election reminders', hint: 'Voting deadlines and Election Day', channel: 'elections' },
@@ -81,6 +81,21 @@ export const DIGEST_ROW = {
   hint: 'What officials you track did this week',
   choices: ['off', 'weekly'],
   choiceLabels: { off: 'Off', weekly: 'Saturday mornings' },
+};
+
+/**
+ * Invitations into a conversation (guest replies, 2026-12-28;
+ * CitizenAccount.guest_invites_off_at). Off leaves the citizen out of
+ * every list of people to invite. Where an invitation arrives follows
+ * the replies row, so this one is only on or off. The server leaves it
+ * out of the settings while guest replies are switched off.
+ */
+export const GUEST_INVITES_ROW = {
+  key: 'guest_invites',
+  label: 'Conversation invitations',
+  hint: 'On posts and polls you commented on',
+  choices: ['on', 'off'],
+  choiceLabels: { on: 'On', off: 'Off' },
 };
 
 /** True when a choice sends email. */

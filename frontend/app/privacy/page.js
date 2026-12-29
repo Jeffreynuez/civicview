@@ -43,7 +43,7 @@ function Mail({ subject }) {
 
 export default function PrivacyPage() {
   return (
-    <LegalPageLayout title="Privacy policy" eyebrow="Your data on CivicView" lastUpdated="October 24, 2026">
+    <LegalPageLayout title="Privacy policy" eyebrow="Your data on CivicView" lastUpdated="December 28, 2026">
       <p>
         This policy explains what CivicView collects, why, who can see it,
         who else receives it, how long we keep it, and what you can do
@@ -98,6 +98,7 @@ export default function PrivacyPage() {
         <li><strong>Edits and deletions.</strong> When you edit or delete a comment, we keep its original text, hidden from everyone, so moderation decisions can be checked. It&apos;s removed when you delete your account.</li>
         <li><strong>Optional poll questions.</strong> See <a href="#poll-questions">Optional poll questions</a> below.</li>
         <li><strong>Notifications.</strong> The in-app notices we send you, such as a reply to your comment (which includes the replier&apos;s display name and a short preview).</li>
+        <li><strong>Conversations you join.</strong> When you ask to join a conversation under a comment, or someone in it invites you, we keep who asked or invited, who accepted, the answer and the dates. A request shows your display name to the two sides of that conversation and nothing else, and neither a request nor an invitation carries a message. You can turn invitations off in notification settings.</li>
         <li><strong>Election reminders.</strong> Before voting deadlines and Election Day, we send a reminder with the date and a link to the state&apos;s official election site, the same for everyone in that state, to citizen accounts in each state where we have its dates from official sources, and to anyone tracking an election in one of those states. We use your account&apos;s state, the elections you track and your time zone offset to choose and time them, and we record which reminders we sent you so you never get the same one twice. If you tap &ldquo;I already voted&rdquo; on a reminder, we record that for that election only, so we stop reminding you; it isn&apos;t shown or shared with anyone, and you can undo it. If you turn on reminder emails, we also send them to your sign-in email. You can turn reminders off from any reminder or in notification settings.</li>
         <li><strong>Reports and appeals.</strong> When you report content, we record that you reported it, your reason and any note. The person you report is not told who reported them. When you appeal a moderation decision, we keep your appeal and our decision.</li>
       </ul>
@@ -253,7 +254,7 @@ export default function PrivacyPage() {
 
       <h3>Everyone, without signing in</h3>
       <ul>
-        <li><strong>Your comments:</strong> your display name, the text, the district or state and the city the comment was written from, an &ldquo;Unverified&rdquo; label if your account wasn&apos;t verified, and your account number (which opens your public card).</li>
+        <li><strong>Your comments:</strong> your display name, the text, the district or state and the city the comment was written from, an &ldquo;Unverified&rdquo; label if your account wasn&apos;t verified, and your account number (which opens your public card). If you replied as a guest in someone else&apos;s conversation, also how you joined: who invited you, or who accepted your request.</li>
         <li><strong>Polls you create:</strong> your display name, your current state, city and district, and whether you&apos;re verified.</li>
         <li><strong>Your public card:</strong> your display name and, only if you chose it, a &ldquo;Served as&rdquo; line. It shows nothing else.</li>
         <li><strong>Totals</strong> of votes and likes. Your own vote or like is shown only to you.</li>
@@ -383,7 +384,7 @@ export default function PrivacyPage() {
         to cancel) or delete right away.
       </p>
       <ul>
-        <li><strong>Citizen accounts</strong> are deleted, with your comments, the polls you created, your likes, your answers to optional poll questions, your tracked and saved items, notifications, election reminder records, records of the notices we sent you about pages you track, push registrations, sign-in records and password reset links. What stays: your votes on other people&apos;s polls remain in their totals with no link to you; reports you filed remain without your name; your appeals and our moderation assessments remain as a safety record; your verification hashes and date remain (see above); and reply notices other people received keep your display name and a short preview.</li>
+        <li><strong>Citizen accounts</strong> are deleted, with your comments, the polls you created, your likes, your answers to optional poll questions, your tracked and saved items, notifications, your requests and invitations to join conversations, election reminder records, records of the notices we sent you about pages you track, push registrations, sign-in records and password reset links. What stays: your votes on other people&apos;s polls remain in their totals with no link to you; reports you filed remain without your name; your appeals and our moderation assessments remain as a safety record; your verification hashes and date remain (see above); and reply notices other people received keep your display name and a short preview.</li>
         <li><strong>Official and candidate accounts</strong> are closed, never emptied. You can no longer sign in, and your sign-in email, password, 2FA secret and recovery codes, tracked and saved items, notifications, records of the notices we sent you and sign-in records are removed. What you published (posts, polls, events, comments, likes and votes) stays on the page as a public record, whether or not you&apos;re in office, so deleting an account can never erase what was published on it.</li>
       </ul>
 

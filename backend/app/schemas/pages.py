@@ -372,9 +372,9 @@ class ReactionRequest(BaseModel):
 class CommentCreate(BaseModel):
     body: str = Field(..., min_length=1, max_length=1000)
     # Phase 3 reply threading. When set, this is a reply to the named
-    # top-level comment; the route enforces the two-party rule
-    # (caller must be the post creator OR the parent comment's
-    # author). Replies-to-replies are rejected at the route layer
+    # top-level comment; services/conversations.py decides who may
+    # (the post creator, the parent comment's author and the guests
+    # they brought in). Replies-to-replies are rejected at the route layer
     # — the data model stays one level deep so the render is a
     # simple flat pool under each top-level comment.
     parent_comment_id: Optional[int] = None
@@ -398,6 +398,49 @@ class CommentUpdateRequest(BaseModel):
     endpoint additionally enforces the lock-on-reply + 60s typo
     grace via services/edit_window.can_edit_comment."""
     body: str = Field(..., min_length=1, max_length=1000)
+
+
+class GuestLabel(BaseModel):
+    """How the guest who wrote a reply got into the conversation
+    (services/conversations.py). by is None when the account that let
+    them in is gone."""
+    how: Optional[str] = None  # 'invited' | 'asked'
+    by: Optional[str] = None
+
+
+class ConversationPerson(BaseModel):
+    id: int  # the guest row, for accept / not now / cancel / remove
+    citizen_id: int
+    name: Optional[str] = None
+
+
+class ConversationHosting(BaseModel):
+    """What one side sees of its own guests. Sent only to an account
+    that is that side; the other side's count is never sent."""
+    as_identity: str
+    side: str  # 'owner' | 'commenter'
+    seats_used: int = 0
+    requests: List[ConversationPerson] = Field(default_factory=list)
+    guests: List[ConversationPerson] = Field(default_factory=list)
+    invited: List[ConversationPerson] = Field(default_factory=list)
+
+
+class ConversationRead(BaseModel):
+    """What this viewer can do in the conversation under a top-level
+    comment (services/conversations.py describe())."""
+    # The signed-in identities that may reply. The server's own rule,
+    # so the app never works it out for itself.
+    can_reply_as: List[str] = Field(default_factory=list)
+    open: bool = False  # new guests can come in
+    talking: List[str] = Field(default_factory=list)
+    seats_per_side: int = 3
+    # Whether to offer "Ask to join": yes | sign_in | full | used |
+    # busy | citizens_only, or None when there is nothing to offer.
+    ask: Optional[str] = None
+    my_state: Optional[str] = None  # 'asked' | 'invited' | 'in'
+    my_how: Optional[str] = None
+    my_by: Optional[str] = None
+    hosting: List[ConversationHosting] = Field(default_factory=list)
 
 
 class CommentRead(BaseModel):
@@ -454,6 +497,13 @@ class CommentRead(BaseModel):
     # NULL or (now - created_at) < 60s. Frontend can derive the lock
     # state from these two fields; the PATCH endpoint is the authority.
     first_reply_at: Optional[datetime] = None
+    # Guest replies (2026-12-28). conversation is on top-level comments,
+    # guest on the replies a guest wrote. deleted: its author deleted
+    # this comment but the replies under it stay, so it comes back with
+    # no name and no words.
+    conversation: Optional[ConversationRead] = None
+    guest: Optional[GuestLabel] = None
+    deleted: bool = False
     # Geography the comment was written under — used by the owner-side
     # filter. Always Unverified in the current build.
     scope_state: Optional[str] = None
@@ -1006,6 +1056,13 @@ class PollCommentRead(BaseModel):
     scope_state: Optional[str] = None
     scope_district: Optional[str] = None
     scope_city: Optional[str] = None
+    # Guest replies (2026-12-28). conversation is on top-level comments,
+    # guest on the replies a guest wrote. deleted: its author deleted
+    # this comment but the replies under it stay, so it comes back with
+    # no name and no words.
+    conversation: Optional[ConversationRead] = None
+    guest: Optional[GuestLabel] = None
+    deleted: bool = False
     # Reactions on the comment. Same shape as CommentRead's reaction
     # block — PollCommentReaction (Phase 9) is the source of truth.
     up_count: int = 0

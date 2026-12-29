@@ -1,0 +1,61 @@
+/* Guests in a conversation (2026-12-28), at the end of the replies under
+   a comment. Colors come from the app's own tokens (app/globals.css). */
+.convo { margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--cl-text); }
+.convo-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px;
+  padding: 10px;
+  background: var(--cl-accent-soft);
+  border: 1px solid var(--cl-success-border);
+  border-radius: 10px;
+}
+.convo-strip__text { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; }
+.convo-box {
+  margin-top: 8px; padding: 10px;
+  background: var(--cl-card, #fff);
+  border: 1px solid var(--cl-success-border);
+  border-radius: 10px;
+}
+.convo-box__head, .convo-invite__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12.5px; font-weight: 700;
+}
+.convo-box__seats { font-size: 11.5px; font-weight: 500; color: var(--cl-text-light); }
+.convo-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 0;
+}
+.convo-row + .convo-row, .convo-box__head + .convo-row { border-top: 1px solid var(--cl-border); }
+.convo-box__head + .convo-row { margin-top: 6px; }
+.convo-row__who { min-width: 0; overflow-wrap: anywhere; }
+.convo-row__name { font-size: 12.5px; font-weight: 700; }
+.convo-sub { font-size: 11.5px; color: var(--cl-text-light); line-height: 1.35; }
+.convo-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.convo-btn {
+  min-height: 30px; padding: 6px 12px;
+  border: 1px solid var(--cl-border-strong); border-radius: 999px;
+  background: var(--cl-card, #fff); color: var(--cl-text);
+  font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  cursor: pointer;
+}
+.convo-btn.is-primary { background: var(--cl-accent); border-color: var(--cl-accent); color: #fff; }
+.convo-btn:disabled { opacity: 0.5; cursor: default; }
+.convo-link {
+  padding: 6px 4px; border: 0; background: none;
+  color: var(--cl-accent); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.2;
+  cursor: pointer;
+}
+.convo-link:hover { text-decoration: underline; }
+.convo-link:disabled { opacity: 0.5; cursor: default; }
+.convo-link.is-block { display: block; margin-top: 4px; padding: 8px 0 2px; text-align: left; }
+.convo-invite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--cl-border); }
+.convo-invite__foot { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--cl-border); }
+.convo-error { margin-top: 6px; font-size: 11.5px; color: var(--cl-down, #8c2929); }
+
+/* On a guest's reply: the chip by the name, and how they got in. */
+.thread__c-guest {
+  padding: 1px 6px; border-radius: 4px;
+  background: var(--cl-accent-soft); color: var(--cl-accent);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
+}
+.thread__c-how { margin: 0 0 4px; font-size: 11.5px; color: var(--cl-text-light); }
+.thread__c-deleted { font-size: 12.5px; font-style: italic; color: var(--cl-text-light); }

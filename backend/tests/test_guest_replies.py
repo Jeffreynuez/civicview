@@ -1,0 +1,620 @@
+# CivicView. Copyright (c) 2026 Jeffrey De La Nuez. All rights reserved.
+# Proprietary and confidential. See LICENSE at the repository root.
+
+"""Guest replies (2026-12-28). Rules: services/conversations.py.
+
+Run:  cd backend && python3 tests/test_guest_replies.py   (exit 0 = pass)
+
+Parts 1 to 3 run the same story on a rep's post, a candidate's post and
+a citizen's poll about an official, so every role is treated alike.
+
+   1. Nothing before both sides have spoken; then an outsider can ask,
+      and still cannot reply.
+   2. Either side can accept; one side's "Not now" hides the request
+      from that side only and the person who asked is not told.
+   3. The guest replies, labelled with how they got in. A fourth guest
+      on one side is refused; the other side still has its own seats.
+   4. Invitations: only people who commented there, never the two sides,
+      suspended accounts or people who turned invitations off; nobody is
+      in without saying yes; one invitation per side; 14 days.
+   5. Leaving and being removed: only by the side that brought them in;
+      replies stay; the seat is free again only if they never replied.
+   6. Asking: once, 10 waiting at most, withdraw, 14 days.
+   7. Who sees what: outsiders and the other side see no names of people
+      who asked, no seat counts; nothing not already public.
+   8. A citizen's poll: its creator and the official share 3 seats. Poll
+      closed: no new guests.
+   9. Notices: who is told and who is not, grouping, pushes, settings.
+  10. Loading: a comment comes with its whole conversation whatever the
+      filter, sort or limit; a deleted comment keeps its replies; a
+      hidden one takes them with it.
+  11. An official who left: no new guests, the ones in keep talking.
+  12. The off switch, signed out, CSRF, speed limits, deleted accounts.
+"""
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(__file__))
+import former_helpers as fh  # noqa: E402
+
+fh.bootstrap()
+
+PUSHES = []
+
+
+class _CapturePush:
+    def send_to_tokens(self, tokens, *, title, body, data=None, ttl_seconds=None):
+        PUSHES.extend({"token": t, "title": title, "body": body, "data": dict(data or {})} for t in tokens)
+        return []
+
+    def subscribe_to_topic(self, tokens, topic):
+        pass
+
+    def unsubscribe_from_topic(self, tokens, topic):
+        pass
+
+
+def main() -> int:
+    from fastapi.testclient import TestClient
+    import app.main as m
+    import app.services.push_service as ps
+    from app.db import SessionLocal
+    from app.models.pages import (CitizenAccount, ConversationGuest, DeviceToken, Notification, Poll, PollComment,
+                                  PollOption, Post, PostComment)
+    from app.services import alert_settings as als
+    from app.services import conversations as convo
+    from app.services import page_lifecycle, rate_limit
+
+    ps._service = _CapturePush()
+    check = fh.Checks()
+    db = SessionLocal()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    made = {"n": 0}
+
+    with TestClient(m.app) as c:
+        def person(name):
+            made["n"] += 1
+            cit = fh.make_citizen(db, name, f"p{made['n']}@example.org")
+            cit.notification_prefs_json = json.dumps({"lock_screen_details": True})
+            db.add(DeviceToken(token=f"tok-{cit.id}", citizen_id=cit.id, app_build=5))
+            db.commit()
+            return cit
+
+        H = fh.citizen_headers
+
+        def slow():
+            """These scripts act far faster than a person: clear the speed limits."""
+            for bucket in ("_buckets", "_BUCKETS", "_hits", "_HITS"):
+                store = getattr(rate_limit, bucket, None)
+                if store is not None:
+                    store.clear()
+
+        def do(surface, cid, path, headers, **body):
+            slow()
+            PUSHES.clear()
+            return c.post(f"/api/conversations/{surface}/{cid}/{path}", json=body, headers=headers)
+
+        def say(url, headers, body, parent=None, **extra):
+            slow()
+            PUSHES.clear()
+            return c.post(url, json={"body": body, "parent_comment_id": parent, **extra}, headers=headers)
+
+        def seen(url, headers, cid):
+            """(the comment, its replies) as this viewer gets them."""
+            rows = c.get(url, headers=headers or {}).json()
+            return next(x for x in rows if x["id"] == cid), [x for x in rows if x["parent_comment_id"] == cid]
+
+        def bell(kind, rid, only=None):
+            db.expire_all()
+            q = db.query(Notification).filter(Notification.recipient_kind == kind, Notification.recipient_id == rid)
+            if only:
+                q = q.filter(Notification.kind == only)
+            return [(n, json.loads(n.payload_json)) for n in q.order_by(Notification.id)]
+
+        def read_bells():
+            db.query(Notification).filter(Notification.read_at.is_(None)).update({"read_at": now})
+            db.commit()
+
+        def rep_post(rep, body="Main Street closes for repairs"):
+            p = Post(official_id=rep.official_id, author_id=rep.id, body=body, created_at=now)
+            db.add(p)
+            db.commit()
+            return p
+
+        def poll_about(target, creator):
+            p = Poll(question="Open the library on Sundays?", author_kind="citizen",
+                     author_citizen_id=creator.id, target_official_id=target)
+            db.add(p)
+            db.commit()
+            db.add_all([PollOption(poll_id=p.id, text=t, sort_order=i) for i, t in enumerate(("Yes", "No"))])
+            db.commit()
+            return p
+
+        ana, ben = person("Ana Asks"), person("Ben Back")
+        rep = fh.make_rep(db, "tst-off-guests", "Rae Reply", "rae@example.org")
+        cand = fh.make_candidate(db, "tst-cand-guests", "Kim Runs", "kim@example.org")
+        rep2 = fh.make_rep(db, "tst-off-guests-poll", "Pat Page", "pat@example.org")
+        R, K, P = fh.rep_headers(rep), fh.candidate_headers(cand), fh.rep_headers(rep2)
+        A, B = H(ana), H(ben)
+
+        post = rep_post(rep)
+        cpost = Post(official_id=cand.candidate_id, author_candidate_id=cand.id, body="My plan", created_at=now)
+        db.add(cpost)
+        db.commit()
+        poll = poll_about(rep2.official_id, ana)
+
+        stories = [
+            ("rep's post", "post", f"/api/pages/posts/{post.id}/comments", R, "Rae Reply", ("rep", rep.id)),
+            ("candidate's post", "post", f"/api/pages/posts/{cpost.id}/comments", K, "Kim Runs",
+             ("candidate", cand.id)),
+            ("citizen's poll", "poll", f"/api/citizen-polls/{poll.id}/comments", P, "Pat Page", ("rep", rep2.id)),
+        ]
+        shapes = []
+        first = {}
+        for no, (label, surface, url, OWN, owner_name, owner) in enumerate(stories, 1):
+            cal, dee, eli, fay, gus = (person(f"{n} {no}") for n in ("Cal", "Dee", "Eli", "Fay", "Gus"))
+            CAL = cal.display_name
+
+            # ── 1. only once both sides have spoken ──────────────────
+            top = say(url, B, "Which detour?").json()["id"]
+            me, _ = seen(url, H(cal), top)
+            r = do(surface, top, "ask", H(cal))
+            check(f"1 {label}: nothing to offer before the owner has spoken",
+                  me["conversation"]["ask"] is None and not me["conversation"]["open"]
+                  and me["conversation"]["talking"] == [] and r.status_code == 409, (me["conversation"], r.text))
+            r = do(surface, top, "invite", B, citizen_id=cal.id)
+            check(f"1 {label}: nor can the commenter fill it with friends first", r.status_code == 409, r.text)
+            say(url, OWN, "Oak Street", top)
+            read_bells()
+            me, _ = seen(url, H(cal), top)
+            check(f"1 {label}: then an outsider can ask, told who is talking",
+                  me["conversation"]["ask"] == "yes" and me["conversation"]["talking"] == ["Ben Back", owner_name]
+                  and me["conversation"]["can_reply_as"] == [], me["conversation"])
+            r = say(url, H(cal), "Me too", top)
+            check(f"1 {label}: and still can't reply", r.status_code == 403, r.text)
+
+            # ── 2. either side can accept ────────────────────────────
+            r = do(surface, top, "ask", H(cal))
+            check(f"2 {label}: asking answers with the new state", r.status_code == 200
+                  and r.json()["my_state"] == "asked" and r.json()["ask"] is None, r.text)
+            check(f"2 {label}: both sides are told, and only they",
+                  [p["name"] for _n, p in bell("citizen", ben.id, "guest_request")][-1:] == [CAL]
+                  and [p["name"] for _n, p in bell(*owner, "guest_request")] == [CAL]
+                  and (surface == "post" or bell("citizen", ana.id, "guest_request") == []),
+                  (bell(*owner), bell("citizen", ana.id)))
+            check(f"2 {label}: a push to the citizen side, none to the official",
+                  [p["token"] for p in PUSHES] == [f"tok-{ben.id}"]
+                  and PUSHES[0]["title"] == f"{CAL} asked to join your conversation", PUSHES)
+            mine, _ = seen(url, OWN, top)
+            hosting = mine["conversation"]["hosting"]
+            check(f"2 {label}: the owner sees the request and their own seats",
+                  len(hosting) == 1 and hosting[0]["side"] == "owner" and hosting[0]["seats_used"] == 0
+                  and [q["name"] for q in hosting[0]["requests"]] == [CAL], hosting)
+            gid = hosting[0]["requests"][0]["id"]
+            r = do(surface, top, f"guests/{gid}/not-now", OWN)
+            check(f"2 {label}: not now hides it from that side", r.status_code == 200
+                  and r.json()["hosting"][0]["requests"] == [], r.text)
+            me, _ = seen(url, H(cal), top)
+            check(f"2 {label}: the person who asked sees no change and hears nothing",
+                  me["conversation"]["my_state"] == "asked" and bell("citizen", cal.id) == [], me["conversation"])
+            r = do(surface, top, f"guests/{gid}/accept", H(dee))
+            check(f"2 {label}: an outsider can't accept", r.status_code == 403, r.text)
+            theirs, _ = seen(url, B, top)
+            check(f"2 {label}: the commenter still sees it",
+                  [q["name"] for q in theirs["conversation"]["hosting"][0]["requests"]] == [CAL],
+                  theirs["conversation"])
+            r = do(surface, top, f"guests/{gid}/accept", B)
+            check(f"2 {label}: and can say yes alone, on their own seat", r.status_code == 200
+                  and r.json()["hosting"][0]["side"] == "commenter" and r.json()["hosting"][0]["seats_used"] == 1,
+                  r.text)
+            check(f"2 {label}: the person who asked is told who accepted",
+                  [p["title"] for p in PUSHES] == ["You're in: Ben Back accepted your request"]
+                  and [p["name"] for _n, p in bell("citizen", cal.id, "guest_accepted")] == ["Ben Back"], PUSHES)
+
+            # ── 3. the guest replies ─────────────────────────────────
+            read_bells()
+            me, _ = seen(url, H(cal), top)
+            check(f"3 {label}: the guest can reply", me["conversation"]["my_state"] == "in"
+                  and me["conversation"]["can_reply_as"] == ["citizen"], me["conversation"])
+            r = say(url, H(cal), "Oak is too narrow", top)
+            rid = r.json().get("id")
+            check(f"3 {label}: and does", r.status_code == 201, r.text)
+            _t, replies = seen(url, None, top)
+            got = next((x for x in replies if x["id"] == rid), {})
+            check(f"3 {label}: everyone sees how they got in, signed in or not",
+                  got.get("guest") == {"how": "asked", "by": "Ben Back"}
+                  and all(x["guest"] is None for x in replies if x["id"] != rid), replies)
+            check(f"3 {label}: both sides hear the reply",
+                  len(bell("citizen", ben.id, "reply")) >= 1 and bell("citizen", ben.id, "reply")[-1][0].read_at is None
+                  and bell(*owner, "reply")[-1][1]["replier_name"] == CAL, bell(*owner))
+            r = say(url, H(cal), "A reply to a reply", rid)
+            check(f"3 {label}: still one level of replies", r.status_code == 400, r.text)
+
+            # Fill the commenter's side: Cal, Dee, Eli. Fay is a fourth.
+            for g in (dee, eli, fay):
+                do(surface, top, "ask", H(g))
+            ids = {q["name"]: q["id"] for q in seen(url, B, top)[0]["conversation"]["hosting"][0]["requests"]}
+            names = [g.display_name for g in (dee, eli, fay)]
+            codes = [do(surface, top, f"guests/{ids[n]}/accept", B).status_code for n in names]
+            check(f"3 {label}: a fourth guest on one side is refused", codes == [200, 200, 409], codes)
+            r = do(surface, top, f"guests/{ids[names[2]]}/accept", OWN)
+            check(f"3 {label}: the owner's side has its own seats", r.status_code == 200
+                  and r.json()["hosting"][0]["seats_used"] == 1, r.text)
+            me, _ = seen(url, H(gus), top)
+            shapes.append(json.dumps({**me["conversation"], "talking": None}, sort_keys=True))
+            first.setdefault(surface, (url, top, cal, dee, eli, fay))
+        check("3 the same answer to an outsider on all three", len(set(shapes)) == 1, shapes)
+
+        # ── 4. invitations ───────────────────────────────────────────
+        post4 = rep_post(rep, "Budget night is Tuesday")
+        url = f"/api/pages/posts/{post4.id}/comments"
+        hal, ida, jo, kit, lee, max_, never = (person(n) for n in (
+            "Hal", "Ida", "Jo", "Kit", "Lee", "Max", "Never Commented"))
+        top = say(url, B, "What time does it start?").json()["id"]
+        say(url, R, "Six", top)
+        for g, words in ((hal, "Bring back the pool"), (ida, "Fix   the\nroof first"), (jo, "Hi"), (kit, "Yes"),
+                         (lee, "No"), (max_, "Hidden words")):
+            say(url, H(g), words)
+        db.get(CitizenAccount, jo.id).suspended_at = now
+        db.get(CitizenAccount, kit.id).guest_invites_off_at = now
+        gone = db.query(PostComment).filter(PostComment.citizen_id == max_.id).one()
+        gone.deleted_at, gone.hide_reason = now, "admin_hidden"
+        db.commit()
+        base = f"/api/conversations/post/{top}/invite-list"
+        r = c.get(base, headers=B)
+        people = {p["name"]: p for p in r.json()["people"]}
+        check("4 the list is people who commented there, and nobody else", set(people) == {"Hal", "Ida", "Lee"},
+              r.text)
+        check("4 their own public words, on one line", people["Ida"]["words"] == "Fix the roof first"
+              and set(people["Ida"]) == {"citizen_id", "name", "words", "invited", "guest_id"}, people)
+        check("4 only for the two sides", c.get(base, headers=H(hal)).status_code == 403
+              and c.get(base).status_code == 401)
+        for who, why in ((never, "someone who never commented"), (jo, "a suspended account"),
+                         (kit, "someone who turned invitations off"), (ben, "the commenter")):
+            r = do("post", top, "invite", R, citizen_id=who.id)
+            check(f"4 {why} can't be invited", r.status_code == 409, r.text)
+        read_bells()
+        r = do("post", top, "invite", B, citizen_id=hal.id)
+        check("4 an invitation holds a seat before it is answered", r.status_code == 200
+              and r.json()["hosting"][0]["seats_used"] == 1
+              and [p["name"] for p in r.json()["hosting"][0]["invited"]] == ["Hal"], r.text)
+        got = bell("citizen", hal.id, "guest_invite")
+        check("4 the person invited is told, with the comment it is about", len(got) == 1
+              and got[0][1]["name"] == "Ben Back" and got[0][1]["state"] == "open"
+              and got[0][1]["preview"] == "What time does it start?" and got[0][1]["post_id"] == post4.id
+              and [p["title"] for p in PUSHES] == ["Ben Back invited you to a conversation"], (got, PUSHES))
+        check("4 nobody else is", bell("rep", rep.id, "guest_invite") == [] and len(PUSHES) == 1)
+        check("4 an invitation is not a yes: no reply yet", say(url, H(hal), "Hi", top).status_code == 403)
+        ask = do("post", top, "ask", H(hal))
+        check("4 and asking says to join instead", ask.status_code == 409 and "Join" in ask.text, ask.text)
+        check("4 the other side can't invite them meanwhile, or cancel it",
+              do("post", top, "invite", R, citizen_id=hal.id).status_code == 409
+              and do("post", top, f"guests/{r.json()['hosting'][0]['invited'][0]['id']}/cancel", R).status_code == 403)
+        r = do("post", top, "join", H(hal))
+        check("4 Join lets them in", r.status_code == 200 and r.json()["my_state"] == "in"
+              and r.json()["my_by"] == "Ben Back", r.text)
+        check("4 the bell row stops offering Join", bell("citizen", hal.id, "guest_invite")[0][1]["state"] == "joined")
+        say(url, H(hal), "I can speak for the swim team", top)
+        got = [x for x in seen(url, None, top)[1] if x["citizen_id"] == hal.id]
+        check("4 labelled as invited", got and got[0]["guest"] == {"how": "invited", "by": "Ben Back"}, got)
+
+        do("post", top, "invite", B, citizen_id=ida.id)
+        r = do("post", top, "decline", H(ida))
+        check("4 No thanks: out, the seat is free, nobody is told", r.status_code == 200
+              and r.json()["my_state"] is None
+              and seen(url, B, top)[0]["conversation"]["hosting"][0]["seats_used"] == 1
+              and not PUSHES and bell("citizen", ben.id, "guest_invite") == [], r.text)
+        check("4 and the bell row stops offering Join",
+              bell("citizen", ida.id, "guest_invite")[0][1]["state"] == "declined")
+        r = do("post", top, "invite", B, citizen_id=ida.id)
+        check("4 each side can invite a person once", r.status_code == 409 and "once" in r.text, r.text)
+        check("4 so they leave that side's list", "Ida" not in c.get(base, headers=B).text
+              and "Ida" in c.get(base, headers=R).text)
+        r = do("post", top, "invite", R, citizen_id=ida.id)
+        check("4 the other side has its own one", r.status_code == 200, r.text)
+        gid = r.json()["hosting"][0]["invited"][0]["id"]
+        check("4 the list says Invited, with a way to cancel",
+              [p for p in c.get(base, headers=R).json()["people"] if p["name"] == "Ida"][0]["guest_id"] == gid)
+        r = do("post", top, f"guests/{gid}/cancel", R)
+        check("4 cancelled: the seat is free and Join no longer works", r.status_code == 200
+              and r.json()["hosting"][0]["seats_used"] == 0 and do("post", top, "join", H(ida)).status_code == 409
+              and bell("citizen", ida.id, "guest_invite")[-1][1]["state"] == "closed", r.text)
+        do("post", top, "invite", R, citizen_id=lee.id)
+        row = db.query(ConversationGuest).filter_by(post_comment_id=top, citizen_id=lee.id).one()
+        row.status_at = now - timedelta(days=14, minutes=1)
+        db.commit()
+        check("4 after 14 days it lapses: no seat held, no Join",
+              seen(url, R, top)[0]["conversation"]["hosting"][0]["seats_used"] == 0
+              and seen(url, H(lee), top)[0]["conversation"]["my_state"] is None
+              and do("post", top, "join", H(lee)).status_code == 409)
+
+        # ── 5. leaving and being removed ─────────────────────────────
+        guests = {g["name"]: g["id"] for g in seen(url, B, top)[0]["conversation"]["hosting"][0]["guests"]}
+        r = do("post", top, f"guests/{guests['Hal']}/remove", R)
+        check("5 the other side can't remove a guest", r.status_code == 403, r.text)
+        check("5 nor can an outsider", do("post", top, f"guests/{guests['Hal']}/remove", A).status_code == 403)
+        r = do("post", top, f"guests/{guests['Hal']}/remove", B)
+        _t, replies = seen(url, None, top)
+        check("5 removed: no new replies, what they wrote stays with its label", r.status_code == 200
+              and say(url, H(hal), "Wait", top).status_code == 403
+              and any(x["citizen_id"] == hal.id and x["guest"]["how"] == "invited" for x in replies), replies)
+        check("5 they replied, so the seat stays used", r.json()["hosting"][0]["seats_used"] == 1
+              and r.json()["hosting"][0]["guests"] == [], r.text)
+        read_bells()
+        n = len(bell("citizen", hal.id))
+        say(url, R, "Doors open at half past five", top)
+        check("5 and they no longer hear about it", len(bell("citizen", hal.id)) == n)
+        r = do("post", top, "invite", R, citizen_id=hal.id)
+        do("post", top, "join", H(hal))
+        mine = seen(url, B, top)[0]["conversation"]["hosting"][0]
+        check("5 the other side may still bring them in, on its own seat, and the first stays used",
+              r.status_code == 200 and mine["seats_used"] == 1
+              and seen(url, R, top)[0]["conversation"]["hosting"][0]["seats_used"] == 1, mine)
+        r = do("post", top, "leave", H(hal))
+        check("5 leaving without a reply this time frees that seat", r.status_code == 200
+              and seen(url, R, top)[0]["conversation"]["hosting"][0]["seats_used"] == 0
+              and seen(url, B, top)[0]["conversation"]["hosting"][0]["seats_used"] == 1, r.text)
+        ned = person("Ned")
+        do("post", top, "ask", H(ned))
+        gid = seen(url, B, top)[0]["conversation"]["hosting"][0]["requests"][0]["id"]
+        do("post", top, f"guests/{gid}/accept", B)
+        rid = say(url, H(ned), "Oops", top).json()["id"]
+        c.delete(f"/api/pages/comments/{rid}", headers=H(ned))
+        do("post", top, "leave", H(ned))
+        check("5 deleting the reply first does not free the seat",
+              seen(url, B, top)[0]["conversation"]["hosting"][0]["seats_used"] == 2)
+        check("5 a guest who left is told they already asked",
+              seen(url, H(ned), top)[0]["conversation"]["ask"] == "used"
+              and do("post", top, "ask", H(ned)).status_code == 409)
+
+        # ── 6. asking ────────────────────────────────────────────────
+        post6 = rep_post(rep, "Road plan")
+        url6 = f"/api/pages/posts/{post6.id}/comments"
+        top6 = say(url6, B, "When?").json()["id"]
+        say(url6, R, "May", top6)
+        crowd = [person(f"Crowd {i}") for i in range(12)]
+        read_bells()
+        codes = [do("post", top6, "ask", H(p)).status_code for p in crowd[:11]]
+        check("6 ten requests wait at most", codes == [200] * 10 + [409], codes)
+        check("6 the eleventh is told why", seen(url6, H(crowd[11]), top6)[0]["conversation"]["ask"] == "busy")
+        got = [(n, p) for n, p in bell("rep", rep.id, "guest_request") if n.read_at is None]
+        check("6 ten requests are one bell row", len(got) == 1 and got[0][1]["count"] == 10, got)
+        got = [(n, p) for n, p in bell("citizen", ben.id, "guest_request") if n.read_at is None]
+        check("6 for each side", len(got) == 1 and got[0][1]["count"] == 10, got)
+        r = do("post", top6, "withdraw", H(crowd[0]))
+        check("6 withdrawn: gone from both lists and the count", r.status_code == 200 and r.json()["ask"] == "used"
+              and len(seen(url6, R, top6)[0]["conversation"]["hosting"][0]["requests"]) == 9
+              and bell("rep", rep.id, "guest_request")[-1][1]["count"] == 9, r.text)
+        check("6 once per conversation", do("post", top6, "ask", H(crowd[0])).status_code == 409)
+        check("6 a second tap is not a second request", do("post", top6, "ask", H(crowd[1])).status_code == 200
+              and bell("rep", rep.id, "guest_request")[-1][1]["count"] == 9)
+        row = db.query(ConversationGuest).filter_by(post_comment_id=top6, citizen_id=crowd[2].id).one()
+        row.status_at = now - timedelta(days=15)
+        db.commit()
+        check("6 after 14 days a request lapses", do("post", top6, f"guests/{row.id}/accept", R).status_code == 409
+              and seen(url6, H(crowd[2]), top6)[0]["conversation"]["my_state"] is None
+              and bell("citizen", crowd[2].id) == [])
+        reqs = seen(url6, R, top6)[0]["conversation"]["hosting"][0]["requests"]
+        for q in reqs[:3]:
+            do("post", top6, f"guests/{q['id']}/accept", R)
+        for q in reqs[3:6]:
+            do("post", top6, f"guests/{q['id']}/accept", B)
+        check("6 six in: full for everyone, signed in or not",
+              seen(url6, A, top6)[0]["conversation"]["ask"] == "full"
+              and seen(url6, None, top6)[0]["conversation"]["ask"] == "full"
+              and do("post", top6, "ask", A).status_code == 409)
+        db.get(CitizenAccount, crowd[9].id).suspended_at = now
+        db.commit()
+        check("6 a suspended account's request is not shown to a side", "Crowd 9" not in
+              c.get(url6, headers=R).text)
+
+        # ── 7. who sees what ─────────────────────────────────────────
+        public = c.get(url6).text
+        outsider = c.get(url6, headers=A).text
+        check("7 readers never see who asked, or a seat count",
+              "Crowd 8" not in public and "Crowd 8" not in outsider and "seats_used" not in public
+              and "seats_used" not in outsider)
+        mine = seen(url6, R, top6)[0]["conversation"]["hosting"]
+        check("7 a side sees its own guests only", len(mine) == 1 and mine[0]["side"] == "owner"
+              and len(mine[0]["guests"]) == 3, mine)
+        keys = set(mine[0]["guests"][0]) | set(mine[0]["requests"][0]) if mine[0]["requests"] else set()
+        check("7 a name and nothing else about the person", keys <= {"id", "citizen_id", "name"}, keys)
+        both = fh.both(B, R)
+        two = seen(url6, both, top6)[0]["conversation"]
+        check("7 signed in as both sides: one box for each", [h["as_identity"] for h in two["hosting"]]
+              == ["citizen", "rep"] and two["can_reply_as"] == ["citizen", "rep"], two)
+        ana_rep = seen(url6, fh.both(A, R), top6)[0]["conversation"]
+        check("7 the owner's own citizen account is not offered a seat", ana_rep["ask"] is None, ana_rep)
+        r = do("post", top, "ask", fh.both(A, R))
+        check("7 and can't ask for one", r.status_code == 409, r.text)
+        check("7 an official signed in alone is told guests are citizens",
+              seen(url, P, top)[0]["conversation"]["ask"] == "citizens_only"
+              and do("post", top, "ask", P).status_code == 401)
+
+        # ── 8. a citizen's poll: one owner's side ────────────────────
+        poll8 = poll_about(rep2.official_id, ana)
+        url8 = f"/api/citizen-polls/{poll8.id}/comments"
+        top8 = say(url8, B, "Who staffs it?").json()["id"]
+        say(url8, A, "Volunteers", top8)
+        say(url8, P, "Two paid staff", top8)
+        four = [person(f"Four {i}") for i in range(4)]
+        read_bells()
+        for p in four:
+            do("poll", top8, "ask", H(p))
+        check("8 the poll's creator and the official are both told",
+              bell("citizen", ana.id, "guest_request")[-1][1]["count"] == 4
+              and bell("rep", rep2.id, "guest_request")[-1][1]["count"] == 4)
+        reqs = seen(url8, A, top8)[0]["conversation"]["hosting"][0]["requests"]
+        codes = [do("poll", top8, f"guests/{reqs[i]['id']}/accept", h).status_code for i, h in
+                 enumerate((A, P, A, P))]
+        check("8 they share three seats", codes == [200, 200, 200, 409], codes)
+        check("8 each sees the shared count", all(
+            seen(url8, h, top8)[0]["conversation"]["hosting"][0]["seats_used"] == 3 for h in (A, P)))
+        r = do("poll", top8, f"guests/{reqs[1]['id']}/remove", A)
+        check("8 and either of them can remove a guest of that side", r.status_code == 200, r.text)
+        db.get(Poll, poll8.id).archived_at = now
+        db.commit()
+        check("8 a closed poll takes no new guests", do("poll", top8, f"guests/{reqs[3]['id']}/accept", B)
+              .status_code == 409 and seen(url8, H(four[3]), top8)[0]["conversation"]["my_state"] is None)
+
+        # ── 9. notices ───────────────────────────────────────────────
+        post9 = rep_post(rep, "Park hours")
+        url9 = f"/api/pages/posts/{post9.id}/comments"
+        top9 = say(url9, B, "Until when?").json()["id"]
+        say(url9, R, "Ten", top9)
+        olu = person("Olu")
+        do("post", top9, "ask", H(olu))
+        gid = seen(url9, R, top9)[0]["conversation"]["hosting"][0]["requests"][0]["id"]
+        do("post", top9, f"guests/{gid}/accept", R)
+        read_bells()
+        say(url9, R, "Eleven on Fridays", top9)
+        got = bell("citizen", olu.id, "reply")
+        check("9 a guest who has not replied yet hears new replies", len(got) == 1
+              and got[0][1]["relation"] == "conversation" and got[0][1]["count"] == 1
+              and {p["token"] for p in PUSHES} == {f"tok-{ben.id}", f"tok-{olu.id}"}, (got, PUSHES))
+        say(url9, B, "Even in winter?", top9)
+        say(url9, R, "Yes", top9)
+        got = bell("citizen", olu.id, "reply")
+        check("9 unread replies share one row, newest on top", len(got) == 1 and got[0][1]["count"] == 3
+              and got[0][1]["replier_name"] == "Rae Reply" and got[0][1]["preview"] == "Yes", got)
+        mine = [p for p in PUSHES if p["token"] == f"tok-{olu.id}"]
+        check("9 and the push says so", [p["title"] for p in mine] == ["3 new replies in your conversation"]
+              and mine[0]["body"] == "Rae Reply: Yes" and mine[0]["data"]["conversation"] == f"post-{top9}", mine)
+        unread = c.get("/api/notifications", headers=H(olu)).json()["unread_count"]
+        check("9 the bell's number counts the conversation once", unread == 1, unread)
+        read_bells()
+        say(url9, B, "Thanks", top9)
+        check("9 once read, the next reply is a new row", [p["count"] for _n, p in bell("citizen", olu.id, "reply")]
+              == [3, 1])
+        als.set_choice(db, db.get(CitizenAccount, ben.id), "replies", "off")
+        pia = person("Pia")
+        n = len(bell("citizen", ben.id))
+        do("post", top9, "ask", H(pia))
+        check("9 Replies off: no bell and no push, and the request still waits in the thread",
+              len(bell("citizen", ben.id)) == n and not PUSHES
+              and [q["name"] for q in seen(url9, B, top9)[0]["conversation"]["hosting"][0]["requests"]] == ["Pia"])
+        als.set_choice(db, db.get(CitizenAccount, ben.id), "replies", "bell_push")
+        r = c.patch("/api/alert-settings", json={"row": "guest_invites", "value": "off"}, headers=H(pia))
+        check("9 the invitations switch", r.status_code == 200 and r.json()["guest_invites"] == "off"
+              and c.get("/api/alert-settings", headers=A).json()["guest_invites"] == "on"
+              and c.patch("/api/alert-settings", json={"row": "guest_invites", "value": "maybe"}, headers=H(pia))
+              .status_code == 422, r.text)
+
+        # ── 10. loading ──────────────────────────────────────────────
+        rows = c.get(url9 + "?limit=1", headers=A).json()
+        check("10 the limit counts comments, not the replies under them",
+              [x["id"] for x in rows if not x["parent_comment_id"]] == [top9] and len(rows) == 6, len(rows))
+        far = fh.make_citizen(db, "Far Away", "far@example.org", state="TX", district="TX-07", city="Houston")
+        ftop = say(url9, B, "And parking?").json()["id"]
+        say(url9, R, "Free", ftop)
+        do("post", ftop, "ask", H(far))
+        gid = seen(url9, R, ftop)[0]["conversation"]["hosting"][0]["requests"][0]["id"]
+        do("post", ftop, f"guests/{gid}/accept", R)
+        say(url9, H(far), "Not when I visited", ftop)
+        _t, replies = seen(url9 + "?filter_by=my_district", A, ftop)
+        check("10 From my district keeps replies from elsewhere under a comment from here", len(replies) == 2, replies)
+        d = c.delete(f"/api/pages/comments/{ftop}", headers=B)
+        t, replies = seen(url9, H(far), ftop)
+        check("10 a deleted comment keeps its replies, with no name, words or place left", d.status_code == 204
+              and t["deleted"] and t["body"] == "" and t["citizen_display_name"] == "" and t["citizen_id"] is None
+              and t["scope_district"] is None and len(replies) == 2, t)
+        check("10 and takes no new replies or guests", say(url9, R, "Still free", ftop).status_code == 404
+              and do("post", ftop, "ask", A).status_code == 404 and t["conversation"]["can_reply_as"] == []
+              and t["conversation"]["ask"] is None)
+        ptop = say(f"/api/citizen-polls/{poll.id}/comments", B, "One more").json()["id"]
+        say(f"/api/citizen-polls/{poll.id}/comments", A, "Go on", ptop)
+        db.get(PollComment, ptop).ai_topic = "library budget"
+        db.commit()
+        c.delete(f"/api/citizen-polls/comments/{ptop}", headers=B)
+        t, replies = seen(f"/api/citizen-polls/{poll.id}/comments", None, ptop)
+        check("10 the same on a poll, its topic tag included", t["deleted"] and t["body"] == "" and t["ai_topic"] is None
+              and len(replies) == 1, t)
+        lone = say(url9, B, "Never mind").json()["id"]
+        c.delete(f"/api/pages/comments/{lone}", headers=B)
+        check("10 a deleted comment nobody answered is gone", lone not in [x["id"] for x in c.get(url9).json()])
+        hid = db.get(PostComment, top9)
+        hid.deleted_at, hid.hide_reason = now, "auto_hidden"
+        db.commit()
+        rows = c.get(url9, headers=B).json()
+        check("10 a hidden comment takes its conversation with it",
+              not [x for x in rows if x["id"] == top9 or x["parent_comment_id"] == top9], len(rows))
+
+        # ── 11. an official who left ─────────────────────────────────
+        gone_rep = fh.make_rep(db, "tst-off-leaves", "Lou Leaves", "lou@example.org")
+        L = fh.rep_headers(gone_rep)
+        post11 = rep_post(gone_rep, "Thank you all")
+        url11 = f"/api/pages/posts/{post11.id}/comments"
+        top11 = say(url11, B, "What next?").json()["id"]
+        say(url11, L, "Teaching", top11)
+        quin, rio = person("Quin"), person("Rio")
+        for p in (quin, rio):
+            do("post", top11, "ask", H(p))
+        ids = {q["name"]: q["id"] for q in seen(url11, B, top11)[0]["conversation"]["hosting"][0]["requests"]}
+        do("post", top11, f"guests/{ids['Quin']}/accept", B)
+        fh.set_transition(c, db, page_id=gone_rep.official_id, page_kind="official", event="left_office",
+                          event_on=fh.days(-1), display_name="Lou Leaves", office_label="State Senator")
+        check("11 no new guests on either side", do("post", top11, f"guests/{ids['Rio']}/accept", B).status_code == 409
+              and do("post", top11, "ask", A).status_code == 409
+              and seen(url11, A, top11)[0]["conversation"]["ask"] is None)
+        r = say(url11, H(quin), "Good luck", top11)
+        check("11 a guest already in keeps talking", r.status_code == 201, r.text)
+        mine = seen(url11, B, top11)[0]["conversation"]
+        check("11 and their side can still remove them", mine["hosting"] and mine["hosting"][0]["requests"] == []
+              and [g["name"] for g in mine["hosting"][0]["guests"]] == ["Quin"], mine)
+        real = page_lifecycle.today_et
+        page_lifecycle.today_et = lambda: real() + timedelta(days=400)
+        try:
+            r = say(url11, H(quin), "Still here", top11)
+            t, replies = seen(url11, H(quin), top11)
+            check("11 archived: read only", r.status_code == 403 and t["conversation"]["can_reply_as"] == []
+                  and len(replies) == 2, r.text)
+        finally:
+            page_lifecycle.today_et = real
+
+        # ── 12. the switch and the guard rails ───────────────────────
+        url1, top1, cal, dee, eli, fay = first["post"]
+        os.environ["GUEST_REPLIES_ENABLED"] = "false"
+        try:
+            t, replies = seen(url1, H(cal), top1)
+            check("12 off: a guest can't reply, nobody can ask, and what was written stays labelled",
+                  say(url1, H(cal), "Hello?", top1).status_code == 403
+                  and do("post", top1, "ask", A).status_code == 409
+                  and t["conversation"]["ask"] is None and t["conversation"]["my_state"] is None
+                  and any((x["guest"] or {}).get("how") == "asked" for x in replies), t["conversation"])
+            check("12 off: the two sides reply as before, with no guest box", say(url1, B, "Still here", top1)
+                  .status_code == 201 and seen(url1, B, top1)[0]["conversation"]["hosting"] == []
+                  and seen(url1, B, top1)[0]["conversation"]["can_reply_as"] == ["citizen"])
+            check("12 off: no settings row", c.get("/api/alert-settings", headers=A).json()["guest_invites"] is None)
+        finally:
+            os.environ.pop("GUEST_REPLIES_ENABLED", None)
+        check("12 on again: the guest is back in", say(url1, H(cal), "Back", top1).status_code == 201)
+        no_csrf = {k: v for k, v in A.items() if k != "X-CSRF-Token"}
+        check("12 signed out, and without the CSRF token",
+              c.post(f"/api/conversations/post/{top}/ask").status_code in (401, 403)
+              and c.post(f"/api/conversations/post/{top}/ask", headers=no_csrf).status_code == 403)
+        slow()
+        codes = [c.post(f"/api/conversations/post/{top}/ask", headers=H(cal)).status_code for _ in range(22)]
+        check("12 asking has its own speed limit", codes[-1] == 429 and 429 not in codes[:20], codes)
+        slow()
+        check("12 a reply is not a conversation", do("post", replies[0]["id"], "ask", A)
+              .status_code == 404
+              and do("post", 10 ** 8, "ask", A).status_code == 404)
+        from app.services.account_deletion import hard_delete_account
+        before = db.query(ConversationGuest).filter_by(citizen_id=dee.id).count()
+        dee_id = dee.id
+        hard_delete_account(db, "citizen", db.get(CitizenAccount, dee_id))
+        db.expire_all()
+        check("12 deleting an account removes its places, and frees the seat", before == 1
+              and db.query(ConversationGuest).filter_by(citizen_id=dee_id).count() == 0
+              and seen(url1, B, top1)[0]["conversation"]["hosting"][0]["seats_used"] == 2)
+        check("12 the reply rule is written once", convo.require_can_reply.__module__ == "app.services.conversations"
+              and db.query(PollComment).count() > 0)
+
+    db.close()
+    return check.exit_code()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

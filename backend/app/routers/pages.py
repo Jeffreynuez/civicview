@@ -31,7 +31,7 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -87,7 +87,7 @@ from app.schemas.pages import (
     PostUpdateRequest,
     CommentUpdateRequest,
 )
-from app.services import page_lifecycle, poll_demographics
+from app.services import conversations, page_lifecycle, poll_demographics
 from app.services.edit_window import (
     can_edit_post,
     can_edit_comment,
@@ -1673,7 +1673,7 @@ def _comment_to_read(
     candidate-authored
     comments (Phase 2 self-engagement). The frontend uses it to
     render an 'Author' badge on rep comments and to gate the
-    Phase 3 reply-thread two-party rule.
+    Phase 3 reply threads.
     """
     up = down = 0
     mine: Optional[str] = None
@@ -1777,7 +1777,16 @@ def list_comments(
         exercise from a shared demo browser.
       • `sort` — public; any caller can pick how to order.
 
-    Soft-deleted comments are omitted but retained for moderation.
+    A comment always comes with its whole conversation (2026-12-28):
+    the filters, the sort and the limit apply to top-level comments, and
+    every live reply under the ones returned comes after them. Before
+    that, comments and replies shared the limit, and "From my district"
+    dropped the replies written from anywhere else.
+
+    Soft-deleted comments are omitted but retained for moderation, with
+    one exception: a comment its author deleted while others had replied
+    comes back empty, marked deleted, so the replies stay on the page. A
+    comment hidden by moderation takes its conversation with it.
     """
     if sort not in COMMENT_SORTS:
         raise HTTPException(status_code=400, detail=f"Unknown sort '{sort}'")
@@ -1789,7 +1798,8 @@ def list_comments(
     q = (
         db.query(PostComment)
         .options(selectinload(PostComment.reactions))
-        .filter(PostComment.post_id == post.id, PostComment.deleted_at.is_(None))
+        .filter(PostComment.post_id == post.id, PostComment.parent_comment_id.is_(None),
+                or_(PostComment.deleted_at.is_(None), conversations.kept_for_replies(PostComment)))
     )
 
     # Owner-only scope filter (unchanged semantics).
@@ -1851,11 +1861,23 @@ def list_comments(
         )
 
     rows = q.limit(limit).all()
-
-    return [
+    replies: list = []
+    if rows:
+        replies = (
+            db.query(PostComment)
+            .options(selectinload(PostComment.reactions))
+            .filter(PostComment.parent_comment_id.in_([c.id for c in rows]),
+                    PostComment.deleted_at.is_(None))
+            .order_by(PostComment.id)
+            .all()
+        )
+    out = [
         _comment_to_read(c, me_citizen, me_rep=me, me_candidate=me_candidate)
-        for c in rows
+        for c in rows + replies
     ]
+    return conversations.attach(
+        db, post, rows, replies, out, citizen=me_citizen, rep=me, candidate=me_candidate,
+    )
 
 
 # Reactions on a comment. Schema identical to the post reactions
@@ -2047,10 +2069,10 @@ def create_comment(
 
     Top-level: any signed-in citizen, the page-owning rep (Phase 2),
                or the page-owning candidate (Phase 4c).
-    Reply: only the post creator (page owner, rep OR candidate) OR
-           the parent top-level comment's original author may reply.
-           Two-party rule keeps citizen-vs-citizen pile-ons off the
-           thread.
+    Reply: the post creator (page owner, rep OR candidate), the parent
+           top-level comment's original author, and up to 3 citizens
+           each of them brought in (services/conversations.py), which
+           keeps citizen-vs-citizen pile-ons off the thread.
     Reply-to-reply: rejected (400). Replies stay one level deep so
            the render is a simple flat pool.
     """
@@ -2080,6 +2102,7 @@ def create_comment(
     # Reply-path validation. Done before write so we don't half-create
     # rows that fail the gate.
     parent_id = payload.parent_comment_id
+    guest = None
     if parent_id is not None:
         parent = db.get(PostComment, parent_id)
         if parent is None or parent.deleted_at is not None or parent.post_id != post.id:
@@ -2090,39 +2113,16 @@ def create_comment(
         # One-level-deep enforcement. A reply target must itself be a
         # top-level comment. Replies-to-replies would let the
         # conversation drift into nested arguments — exactly what
-        # the two-party rule is designed to avoid.
+        # keeping replies to the people in it is designed to avoid.
         if parent.parent_comment_id is not None:
             raise HTTPException(
                 status_code=400,
                 detail="Replies can only target top-level comments, not other replies.",
             )
-        # Two-party rule: caller must be (a) the page-owning rep or
-        # candidate OR (b) the parent comment's original author
-        # (citizen, rep, or candidate — whichever side authored
-        # the top-level comment).
-        is_post_creator = (
-            (rep is not None and rep.official_id == post.official_id)
-            or (candidate is not None and candidate.candidate_id == post.official_id)
-        )
-        is_parent_author = (
-            (citizen is not None
-                and parent.citizen_id is not None
-                and parent.citizen_id == citizen.id)
-            or (rep is not None
-                and parent.author_rep_id is not None
-                and parent.author_rep_id == rep.id)
-            or (candidate is not None
-                and getattr(parent, "author_candidate_id", None) is not None
-                and parent.author_candidate_id == candidate.id)
-        )
-        if not (is_post_creator or is_parent_author):
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Only the post author and the original commenter can reply "
-                    "in this thread."
-                ),
-            )
+        # Who may reply: the page's owner, the comment's author, and the
+        # guests they brought in. One rule for posts and polls.
+        guest = conversations.require_can_reply(
+            db, post, parent, citizen=citizen, rep=rep, candidate=candidate)
 
     # Pick the display name + identity from whichever side resolved.
     # Rep / candidate comments inherit that account's display_name;
@@ -2157,6 +2157,7 @@ def create_comment(
     # Same transaction as the comment insert below.
     if parent_id is not None and parent.first_reply_at is None:
         parent.first_reply_at = datetime.utcnow()
+    conversations.note_guest_reply(guest)
     db.commit()
     db.refresh(comment)
     # Kick off the AI classification as a background task — the
@@ -2205,7 +2206,7 @@ def create_comment(
             # queued above, so a flagged reply is not pushed (2026-10-17).
             for note in notes:
                 if note.recipient_kind == "citizen":
-                    bg_tasks.add_task(push_reply_bg, note.id, "post_comment")
+                    bg_tasks.add_task(push_reply_bg, note.id, "post_comment", comment.id)
         except Exception:
             # Don't let a notification-emission bug fail the comment
             # write — the user has already seen their comment land,

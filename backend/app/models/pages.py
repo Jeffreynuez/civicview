@@ -587,9 +587,10 @@ class PostComment(Base):
         default=None, index=True,
     )
     # Phase 3 reply threading. NULL = top-level comment, anyone signed
-    # in may create. NON-NULL = reply to a top-level comment, gated
-    # to two parties at the route layer: the post creator OR the
-    # top-level comment's author. Replies-to-replies are not allowed
+    # in may create. NON-NULL = reply to a top-level comment, gated in
+    # services/conversations.py: the post's owner, the top-level
+    # comment's author, and the guests either of them brought in
+    # (ConversationGuest). Replies-to-replies are not allowed
     # (the route rejects when the target parent itself has a non-NULL
     # parent), so the data stays one level deep and the render is a
     # simple flat pool under each top-level. ondelete=CASCADE so that
@@ -947,9 +948,9 @@ class PollComment(Base):
         default=None, index=True,
     )
     # Phase 3 reply threading — see PostComment.parent_comment_id for
-    # the full rationale. Same two-party rule applies here: only the
-    # poll creator (citizen author OR page-owning rep on an archived
-    # citizen poll) and the top-level commenter may reply.
+    # the full rationale. The same rule applies: the owner's side (the
+    # citizen who started the poll, and the rep or candidate whose page
+    # it is on), the top-level commenter, and their guests may reply.
     parent_comment_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("poll_comments.id", ondelete="CASCADE"),
         default=None, index=True,
@@ -1002,6 +1003,79 @@ class PollComment(Base):
     )
 
     poll: Mapped["Poll"] = relationship(back_populates="poll_comments")
+
+
+class ConversationGuest(Base):
+    """One citizen's place in one conversation (guest replies,
+    2026-12-28). A conversation is a top-level comment and the replies
+    under it. Its two sides are the owner of the post or poll, and the
+    person who wrote the comment; each may bring in a few other
+    citizens, by invitation or by accepting a request.
+
+    Exactly one of post_comment_id / poll_comment_id is set: the comment
+    the conversation hangs under. One row per conversation and citizen,
+    changed in place, so "ask once" and "each side invites once" are
+    read off the same row. The rules, the seats and every change live in
+    services/conversations.py; nothing else writes here.
+
+    status: 'asked' and 'invited' are waiting for an answer, and count
+    for nothing once they are 14 days old (worked out when read, never
+    stored). 'in' is a guest. The rest are over: 'declined' (an invitee
+    said no), 'cancelled' (the side took the invitation back),
+    'withdrawn' (the person took the request back), 'left', 'removed'.
+    """
+    __tablename__ = "conversation_guests"
+    __table_args__ = (
+        UniqueConstraint("post_comment_id", "citizen_id", name="uq_conversation_guest_post"),
+        UniqueConstraint("poll_comment_id", "citizen_id", name="uq_conversation_guest_poll"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    post_comment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("post_comments.id", ondelete="CASCADE"), default=None, index=True,
+    )
+    poll_comment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("poll_comments.id", ondelete="CASCADE"), default=None, index=True,
+    )
+    citizen_id: Mapped[int] = mapped_column(
+        ForeignKey("citizen_accounts.id", ondelete="CASCADE"), index=True,
+    )
+    status: Mapped[str] = mapped_column(String(16))
+    # When the status last changed; the 14 days run from here.
+    status_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # 'owner' | 'commenter': whose seat an invitation or a guest holds.
+    side: Mapped[Optional[str]] = mapped_column(String(16), default=None)
+
+    # How the guest got in, shown on every reply they write: "Invited by
+    # X" or "Asked to join, accepted by X". Set when they join and kept
+    # after they leave, so what they wrote stays labelled.
+    how: Mapped[Optional[str]] = mapped_column(String(16), default=None)  # 'invited' | 'asked'
+    let_in_by_kind: Mapped[Optional[str]] = mapped_column(String(16), default=None)
+    let_in_by_id: Mapped[Optional[int]] = mapped_column(Integer, default=None)
+    joined_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    # Their first reply since they joined. A seat is only free again when
+    # its guest never replied; the two *_seat_spent columns keep that
+    # after they leave, even if they later join on the other side.
+    replied_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    owner_seat_spent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_expression.false(),
+    )
+    commenter_seat_spent: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_expression.false(),
+    )
+
+    # A request: made once, and hidden from the side that said "Not now".
+    asked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    owner_passed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    commenter_passed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    # An invitation: once per side. invited_by is the account that sent
+    # the latest one.
+    owner_invited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    commenter_invited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    invited_by_kind: Mapped[Optional[str]] = mapped_column(String(16), default=None)
+    invited_by_id: Mapped[Optional[int]] = mapped_column(Integer, default=None)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class PollReport(Base):
@@ -1518,6 +1592,12 @@ class CitizenAccount(Base):
     # email, and page change email. Nullable, so the boot auto-migrate
     # adds it.
     alert_settings_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # Invitations into a conversation (guest replies, 2026-12-28). Set
+    # when the citizen turns them off ("Conversation invitations" in
+    # notification settings), NULL = on, the default. While off they are
+    # left out of every invite list. Nullable, so the boot auto-migrate
+    # adds it.
+    guest_invites_off_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
     # Admin moderation — mirrors RepAccount.suspended_at. When set,
     # the auth dependencies treat the account as not-signed-in and
     # the citizen-login endpoint refuses with a clear error.

@@ -16,7 +16,7 @@
  *                     Safari, Turn on shows the Add to Home Screen guide
  *   one row per kind  a dropdown: Bell and push, Bell only, Off (and
  *                     email where there is one)
- *   Weekly email digest
+ *   Conversation invitations (On or Off, 2026-12-28), Weekly email digest
  *   Quiet hours, Push alerts, Notification details (the app, and
  *                     browsers that can get web push)
  *
@@ -33,7 +33,7 @@ import { useCitizenAuth } from '@/lib/citizenAuth';
 import { setAlertSetting, useAlertSettings } from '@/lib/alertSettings';
 import { setChannelPrefs, useChannelPrefs } from '@/lib/channelPrefs';
 import {
-  ALERT_CHOICE_LABELS, ALERT_ROWS, CHANNEL_SCHEMA, DIGEST_ROW, choiceHasEmail, choiceHasPush,
+  ALERT_CHOICE_LABELS, ALERT_ROWS, CHANNEL_SCHEMA, DIGEST_ROW, GUEST_INVITES_ROW, choiceHasEmail, choiceHasPush,
 } from '@/lib/notificationPrefs';
 import HomeScreenGuide, { HOME_SCREEN_GUIDE } from './HomeScreenGuide';
 import {
@@ -291,6 +291,17 @@ export default function NotificationSettings({ variant = 'bell' }) {
                   </Row>
                 );
               })}
+              {data.guest_invites && (
+                <Row title={GUEST_INVITES_ROW.label} sub={GUEST_INVITES_ROW.hint}>
+                  <Dropdown
+                    ariaLabel={GUEST_INVITES_ROW.label}
+                    value={data.guest_invites}
+                    choices={GUEST_INVITES_ROW.choices}
+                    labels={GUEST_INVITES_ROW.choiceLabels}
+                    onChange={(v) => onRow(GUEST_INVITES_ROW.key, v)}
+                  />
+                </Row>
+              )}
               <Row title={DIGEST_ROW.label} sub={DIGEST_ROW.hint}>
                 <Dropdown
                   ariaLabel={DIGEST_ROW.label}
