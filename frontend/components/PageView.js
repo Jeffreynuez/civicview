@@ -22,6 +22,7 @@ import useScrollRestoration from '../lib/useScrollRestoration';
 import { useAuth } from '../lib/auth';
 import { useCandidateAuth } from '../lib/candidateAuth';
 import { getVoterToken } from '../lib/voterToken';
+import { readDeepHash } from '../lib/deepLinks';
 import PostCard from './PostCard';
 import PostComposer from './PostComposer';
 import LifecycleBanner from './LifecycleBanner';
@@ -176,6 +177,9 @@ export default function PageView({
   // it into view. Cleared after highlight consumed.
   const [highlightPostId, setHighlightPostId] = useState(null);
   const [highlightPollId, setHighlightPollId] = useState(null);
+  // The conversation a tapped notification is about (2026-12-28), from
+  // '#post-9-c34' or '#poll-4-c7': its card opens its comments there.
+  const [deepFocus, setDeepFocus] = useState(null);
   const feedScrollRef = useRef(null);
   // Restore the rep/candidate page scroll on native-WebView Back (no
   // bfcache). Keyed per official so different pages don't collide.
@@ -287,16 +291,14 @@ export default function PageView({
     if (typeof window === 'undefined') return undefined;
     const readHash = () => {
       try {
-        const m = (window.location.hash || '').match(/^#post-(.+)$/);
-        if (m && m[1]) {
+        // A post, or a citizen poll (2026-10-17): a reply on it, or
+        // its results.
+        const target = readDeepHash(window.location.hash);
+        if (target) {
           setActiveView('feed');
-          setHighlightPostId(decodeURIComponent(m[1]));
-        }
-        // A citizen poll (2026-10-17): a reply on it, or its results.
-        const pm = (window.location.hash || '').match(/^#poll-(\d+)$/);
-        if (pm && pm[1]) {
-          setActiveView('feed');
-          setHighlightPollId(pm[1]);
+          if (target.surface === 'post') setHighlightPostId(target.id);
+          else setHighlightPollId(target.id);
+          setDeepFocus(target.commentId ? { ...target, at: Date.now() } : null);
         }
         // The owner's hidden content (2026-10-26): the bell's "was
         // hidden" notice opens the Dashboard, where the list is. Held
@@ -1151,6 +1153,7 @@ export default function PageView({
                     onReactionChanged={handleReactionChanged}
                     onCommentCountChanged={handleCommentCountChanged}
                     commentScope={isOwner ? ownerScope : null}
+                    focusComment={deepFocus?.surface === 'post' && deepFocus.id === String(post.id) ? deepFocus : null}
                   />
                 ))}
 
@@ -1202,6 +1205,7 @@ export default function PageView({
                     isOwner={isOwner}
                     pageClaimed={claimed}
                     pageArchived={!!lifecycle?.archived}
+                    deepFocus={deepFocus}
                     onCitizenLoginRequired={onCitizenLoginRequired}
                   />
                 )}

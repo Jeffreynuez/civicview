@@ -311,6 +311,48 @@ production by accident.
   the sign-in email plus a set-password link (never the password) to
   the contact address, and Forgot password accepts that address.
 
+## Conversations and guests (settled 2026-12-28, durable)
+
+Jeffrey's decisions, `feat/guest-replies`. A conversation is a top-level
+comment and the replies under it. Its two sides are the owner of the post
+or poll and whoever wrote the comment; each can bring in other citizens.
+
+- **One rule for who can reply: `services/conversations.py`.** Both reply
+  routes call `require_can_reply`, and the comment lists send every
+  comment with `conversation.can_reply_as`. Never work it out again in a
+  route or in the app: it used to live in three places, and that is how
+  poll creators ended up unable to reply.
+- **Seats:** 3 per side, 6 in all, counted under a lock on the comment's
+  row. An invitation holds its seat until answered, cancelled or 14 days
+  old. A seat is free again only if its guest never replied.
+- **Only once both sides have spoken.** Nothing shows before that.
+- **Either side can accept a request**, on its own seat. One side's "Not
+  now" hides the request from that side only and nobody is told, so no
+  official can shut a constituent out alone. Only the side that brought a
+  guest in can remove them; what they wrote stays.
+- **On a citizen's poll about an official**, the poll's creator and the
+  official are one side and share its 3 seats.
+- **Always public to read**, and every guest reply says how they got in
+  ("Invited by X" / "Asked to join, accepted by X").
+- **No searching for citizens:** the invite list is only people who
+  commented on that post or poll. A side sees its own requests, guests
+  and seat count, never the other side's; readers see none of it.
+- **No messages** on a request or an invitation. CivicView has no private
+  messages. No replies to replies, and no officials as guests.
+- One request per person per conversation, one invitation per person from
+  each side, 10 requests waiting at most. "Conversation invitations" in
+  notification settings turns invitations off.
+- From the day an official leaves office or a campaign ends: no new
+  guests; the ones in keep talking until the archive.
+- **A comment always loads with its whole conversation:** limits, sorts
+  and filters apply to top-level comments. A comment its author deleted
+  stays as "Deleted by its author" while it has replies; one hidden by
+  moderation takes its conversation with it.
+- **Off switch:** `GUEST_REPLIES_ENABLED=false` in Render (unset = on).
+- App: `components/polls/ConversationGuests.js` (end of the replies),
+  `GuestInviteNotice.js` (Join in the bell), `lib/replyText.js` (wording).
+  Tests: `tests/test_guest_replies.py`, `tests/test_reply_conversations.py`.
+
 ## Roll-call votes and the party-line figure (settled 2026-10-16, durable)
 
 - **Official sources only:** clerk.house.gov, senate.gov and
@@ -411,6 +453,7 @@ Jeffrey's decisions, `feat/phone-notifications`. Runbook:
 - **One settings list replaces the 32 per-item switches.** Rows:
   Officials you track, Events, Replies to your comments, Bill updates,
   Poll results, Election reminders, Changes to pages you track, then the
+  Conversation invitations row (On or Off, 2026-12-28), the
   Weekly email digest row, Quiet hours, Push alerts and (app only)
   Notification details. One dropdown per row (Bell and push / Bell only / Off, plus
   email choices where there is email). Enforced on the server by
@@ -437,9 +480,11 @@ Jeffrey's decisions, `feat/phone-notifications`. Runbook:
   and candidates get no reply pushes (Jeffrey, 2026-07-26). Replies on
   citizen polls notify too. Everyone already in the conversation is
   told except the person who wrote the reply (2026-12-28): the comment's
-  author ("replied to your comment") and whoever has replied under it
-  ("replied in your conversation", payload `relation`). An owner who has
-  not replied yet is not in it, so new comments never ring their bell.
+  author ("replied to your comment"), whoever has replied under it and
+  the guests in it ("replied in your conversation", payload `relation`).
+  An owner who has not replied yet is not in it, so new comments never
+  ring their bell. Unread replies in one conversation share one bell row
+  and one tagged push.
 - **Bill updates are federal only, from Congress.gov** (Jeffrey): state
   bills cannot be tracked yet and no copy (settings, opt-in card, store
   text, privacy page) may promise state bill alerts. Daily pass after

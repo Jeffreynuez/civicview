@@ -27,7 +27,7 @@ import { useViewerGeo } from './bills/BillScope';
 import ActivityArchive from './ActivityArchive';
 import { fetchMyCitizenPolls, closeCitizenPoll, fetchSaved, fetchPollsFeed, fetchPostsFeed, fetchPagePosts, saveStartPage, fetchDigestPreview, saveContactEmail, dismissContactEmailPrompt, fetchCitizenDashboard } from '../lib/pagesApi';
 import { notificationLink, openDeepLink, pollDeepLink, postDeepLink } from '../lib/deepLinks';
-import { replyPhrase } from '../lib/replyText';
+import { conversationNotice } from '../lib/replyText';
 import { refreshCitizenAuth } from '../lib/citizenAuth';
 import FeedCard from './polls/FeedCard';
 import HiddenByModeration from './HiddenByModeration';
@@ -612,8 +612,12 @@ function recentItemFromNotification(n) {
       return { ...base, kind: 'event', author: p.official_name || null,
         title: 'Scheduled an upcoming event', body: p.title || p.preview || null };
     case 'reply':
-      return { ...base, kind: 'reply',
-        title: `${p.replier_name || 'Someone'} ${replyPhrase(p)}`, body: p.preview || null };
+    case 'guest_request':
+    case 'guest_accepted':
+    case 'guest_invite': {
+      const { who, text } = conversationNotice(n.kind, p);
+      return { ...base, kind: 'reply', title: `${who} ${text}`, body: p.preview || null };
+    }
     case 'poll_results':
       return { ...base, kind: 'voted', title: 'Results are in for a poll you voted in',
         body: p.question || null };

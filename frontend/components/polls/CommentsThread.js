@@ -28,7 +28,9 @@
  *     /api/ai/filter-comments.
  *   • AI semantic filter input + Apply (same endpoint).
  *   • Comment items: name + Unverified pill + body + like / dislike /
- *     location / (Delete if own | Report) + Reply (2-party threading).
+ *     location / (Delete if own | Report) + Reply, for the people in
+ *     that conversation (each comment says who: c.conversation).
+ *   • Guests at the end of the replies (ConversationGuests.js).
  *   • Lazy load: parent doesn't mount the thread until the card opens.
  *   • Pagination: shows 5 newest by default with "View all (N)" link.
  *
@@ -63,6 +65,7 @@ import { formatDistrict } from '../../lib/usStates';
 import IdentityPicker, { PostingAsPicker } from '../IdentityPicker';
 import PostActionsMenu from '../PostActionsMenu';
 import CitizenName from '../CitizenCard';
+import ConversationGuests, { guestHow, needsAnswer, requestCount } from './ConversationGuests';
 import { serverDate } from '../../lib/serverTime';
 // Thread chrome styles live in FeedCard.css; import here so the
 // shared thread is styled on every surface it mounts (rep/candidate
@@ -114,15 +117,6 @@ export default function CommentsThread({
   // Tells the parent (FeedCard) to refetch the feed-item count after
   // a write — so the "Comments (N)" pill stays in sync.
   onMutated,
-  // Two-party reply gate inputs — passed in by FeedCard so we can
-  // mirror the rep/candidate-page rule on the /polls + /posts feed:
-  // only the page owner (rep / candidate whose official_id matches
-  // ownerOfficialId) and the parent comment's author may reply. On a
-  // citizen poll, so may the citizen who started the poll
-  // (viewerIsPollCreator): the same three the backend allows.
-  ownerOfficialId = null,
-  ownerKind = null, // 'rep' | 'candidate' | 'citizen' | 'standalone' | null
-  viewerIsPollCreator = false,
   // When true the parent entity is closed/archived: the thread stays
   // readable but no new comments or replies are allowed. Used by closed
   // citizen polls (the read view + existing replies remain visible).
@@ -137,6 +131,10 @@ export default function CommentsThread({
   // precise without a full refetch. Independent of onMutated, which
   // FeedCard uses for a full feed reload.
   onCountChange,
+  // Open at this comment, its replies showing: a notification about its
+  // conversation was tapped (2026-12-28). { commentId, at }; at is new
+  // on every tap.
+  focus = null,
 }) {
   const { citizen } = useCitizenAuth();
   const { me: rep } = useRepAuth();
@@ -262,6 +260,16 @@ export default function CommentsThread({
 
   useEffect(() => { load(); }, [load]);
 
+  // A notification tapped while this thread was already open: read it
+  // again, so what the notification is about is there.
+  const focusAt = focus?.at || null;
+  const openedWith = useRef(focusAt);
+  useEffect(() => {
+    if (!focusAt || openedWith.current === focusAt) return;
+    openedWith.current = focusAt;
+    load();
+  }, [focusAt, load]);
+
   // ── derived: which comments to display after sort + AI filter ─────
   const sortedFiltered = useMemo(() => {
     if (!comments) return [];
@@ -313,6 +321,23 @@ export default function CommentsThread({
   // of the thread (closing the FeedCard unmounts the thread so the
   // set resets).
   const [expandedReplies, setExpandedReplies] = useState(() => new Set());
+
+  // A tapped notification: make sure the comment is among the ones
+  // shown, unfold its replies and bring it into view, once per tap.
+  const focusDone = useRef(null);
+  useEffect(() => {
+    if (!focus?.commentId || focusDone.current === focus.at || !topLevel.length) return undefined;
+    const index = topLevel.findIndex((c) => c.id === focus.commentId);
+    focusDone.current = focus.at;
+    if (index < 0) return undefined;  // deleted or hidden since
+    setShown((n) => Math.max(n, index + 1));
+    setExpandedReplies((prev) => new Set(prev).add(focus.commentId));
+    const t = setTimeout(() => {
+      document.getElementById(`comment-${mode}-${focus.commentId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 350);  // after the page's own scroll to the post
+    return () => clearTimeout(t);
+  }, [focus, topLevel, mode]);
 
   // Per-row engagement-identity picker. Multi-identity users get a
   // popover next to the comment's like/dislike button (mirrors the
@@ -380,6 +405,8 @@ export default function CommentsThread({
     }
     setReplyDraft('');
     setReplyingTo(null);
+    // Show the replies, so what was just written is on screen.
+    setExpandedReplies((prev) => new Set(prev).add(parentId));
     await load();
     onCountChange?.(1);
   };
@@ -389,10 +416,18 @@ export default function CommentsThread({
   const handleEditSaved = (updated) => {
     setComments((prev) => (
       Array.isArray(prev)
-        ? prev.map((x) => (x.id === updated.id ? updated : x))
+        // The answer to an edit has no conversation on it: keep ours.
+        ? prev.map((x) => (x.id === updated.id ? { ...updated, conversation: x.conversation, guest: x.guest } : x))
         : prev
     ));
   };
+
+  // A guest action answered with that conversation's new state.
+  const handleConversation = useCallback((commentId, conversation) => {
+    setComments((prev) => (
+      Array.isArray(prev) ? prev.map((x) => (x.id === commentId ? { ...x, conversation } : x)) : prev
+    ));
+  }, []);
 
   const handleDelete = async (commentId) => {
     if (!window.confirm('Delete this comment? This cannot be undone.')) return;
@@ -750,10 +785,9 @@ export default function CommentsThread({
               citizen={citizen}
               rep={rep}
               candidate={candidate}
-              ownerOfficialId={ownerOfficialId}
-              ownerKind={ownerKind}
-              viewerIsPollCreator={mode === 'poll' && viewerIsPollCreator}
-              isPollThread={mode === 'poll'}
+              surface={mode === 'poll' ? 'poll' : 'post'}
+              onLoginRequired={onLoginRequired}
+              onConversation={handleConversation}
               engageIdentities={engageIdentities}
               replyAsIdentity={replyAsIdentity}
               setReplyAsIdentity={setReplyAsIdentity}
@@ -809,10 +843,9 @@ function CommentRow({
   citizen,
   rep,
   candidate,
-  ownerOfficialId,
-  ownerKind,
-  viewerIsPollCreator = false,
-  isPollThread = false,
+  surface = 'post',
+  onLoginRequired,
+  onConversation,
   engageIdentities = [],
   replyAsIdentity,
   setReplyAsIdentity,
@@ -886,8 +919,76 @@ function CommentRow({
   const upPickerOpen = !!reactPicker && reactPicker.commentId === c.id && reactPicker.kind === 'up';
   const downPickerOpen = !!reactPicker && reactPicker.commentId === c.id && reactPicker.kind === 'down';
   const loc = [c.scope_district || c.scope_state, c.scope_city].filter(Boolean).join(' · ');
+  // Who may reply is the server's answer, sent with each comment
+  // (services/conversations.py). A server from before 2026-12-28 sends
+  // none: offer Reply and let it decide.
+  const conversation = isReply ? null : c.conversation;
+  const replyAllowed = isReply || archived || c.deleted ? [] : engageIdentities.filter(
+    (id) => !conversation || conversation.can_reply_as.includes(id.kind),
+  );
+  const guests = conversation && !archived && !c.deleted ? (
+    <ConversationGuests
+      surface={surface}
+      commentId={c.id}
+      conversation={conversation}
+      identities={engageIdentities}
+      onLoginRequired={onLoginRequired}
+      onChange={(next) => onConversation?.(c.id, next)}
+    />
+  ) : null;
+  const asking = requestCount(conversation);
+  const repliesBlock = !isReply && replies.length > 0 && (
+    <div className="thread__replies">
+      <button
+        type="button"
+        className="thread__replies-toggle"
+        onClick={onToggleReplies}
+        aria-expanded={showReplies}
+      >
+        {showReplies ? '⯆' : '⯈'} {showReplies ? 'Hide' : 'Show'} replies ({replies.length})
+        {!showReplies && asking > 0 && ` · ${asking} ${asking === 1 ? 'request' : 'requests'} to join`}
+      </button>
+      {showReplies && (
+        <div className="thread__replies-list">
+          {replies.map((r) => (
+            <CommentRow
+              key={r.id}
+              c={r}
+              isReply
+              surface={surface}
+              citizen={citizen}
+              rep={rep}
+              candidate={candidate}
+              setReplyingTo={setReplyingTo}
+              onReact={onReact}
+              onDelete={onDelete}
+              onReport={onReport}
+              reactPicker={reactPicker}
+              onReactPick={onReactPick}
+              onClosePicker={onClosePicker}
+            />
+          ))}
+        </div>
+      )}
+      {(showReplies || needsAnswer(conversation)) && guests}
+    </div>
+  );
+
+  // Its author deleted it, and the replies under it stay (2026-12-28).
+  if (c.deleted) {
+    return (
+      <div className="thread__comment" id={`comment-${surface}-${c.id}`}>
+        <div className="thread__c-head">
+          <span className="thread__c-deleted">Deleted by its author</span>
+          <span className="thread__c-date">{relTime(c.created_at)}</span>
+        </div>
+        {repliesBlock}
+      </div>
+    );
+  }
+
   return (
-    <div className={`thread__comment ${isReply ? 'is-reply' : ''}`}>
+    <div className={`thread__comment ${isReply ? 'is-reply' : ''}`} id={`comment-${surface}-${c.id}`}>
       <div className="thread__c-head">
         {/* A citizen's name opens their card: the name and, when a
             former official chose it, the Served as line (2026-10-15).
@@ -897,6 +998,7 @@ function CommentRow({
           citizenId={c.citizen_id || null}
           name={c.citizen_display_name || c.author || 'Citizen'}
         />
+        {c.guest && <span className="thread__c-guest">Guest</span>}
         {/* PRD §D2 — read the row's own snapshot, never the author's
             current state. `verified` was the old key and the backend
             never populated it, so this pill has been dark since it was
@@ -915,6 +1017,7 @@ function CommentRow({
           </span>
         )}
       </div>
+      {c.guest && <div className="thread__c-how">{guestHow(c.guest)}</div>}
       {isEditing ? (
         <div className="thread__c-body" style={{ margin: '4px 0' }}>
           <textarea
@@ -1029,10 +1132,11 @@ function CommentRow({
               : { id: 'report', label: 'Report', onClick: () => onReport(c.id) },
           ].filter(Boolean)}
         />
-        {/* Reply only appears on top-level comments (Phase 3 rule:
-            replies-to-replies aren't supported, threads stay one
-            level deep). */}
-        {!isReply && !archived && (
+        {/* Reply only appears on top-level comments (replies to replies
+            aren't supported) and only for the people in the
+            conversation. Everyone else gets "Ask to join" at the end of
+            the replies, instead of a Reply button that led nowhere. */}
+        {replyAllowed.length > 0 && (
           <button
             type="button"
             className="thread__c-link thread__c-link--accent"
@@ -1054,53 +1158,12 @@ function CommentRow({
         )}
       </div>
       {/* Inline reply composer — renders just under the target
-          comment so the user can see what they're replying to.
-          Two-party gate: only the page owner (rep / candidate whose
-          id matches ownerOfficialId), the parent comment's author
-          and, on a citizen poll, the citizen who started it may
-          reply. The filtered list drives the PostingAsPicker's
-          options so a non-allowed identity never appears as a
-          choice. */}
-      {!isReply && replyingTo === c.id && (() => {
-        const repOwnsThisPage = !!(rep && ownerOfficialId && rep.official_id === ownerOfficialId);
-        const candOwnsThisPage = !!(candidate && ownerOfficialId && candidate.candidate_id === ownerOfficialId);
-        const isCommentAuthor = !!(citizen && c.citizen_id != null && c.citizen_id === citizen.id);
-        // A rep or candidate can comment on another official's post from
-        // the feeds, so they may be this comment's author too.
-        const repWroteThis = !!(rep && c.author_rep_id != null && c.author_rep_id === rep.id);
-        const candWroteThis = !!(candidate && c.author_candidate_id != null && c.author_candidate_id === candidate.id);
-        const replyAllowed = (engageIdentities || []).filter((id) => {
-          if (id.kind === 'rep' && (repOwnsThisPage || repWroteThis)) return true;
-          if (id.kind === 'candidate' && (candOwnsThisPage || candWroteThis)) return true;
-          if (id.kind === 'citizen' && (isCommentAuthor || viewerIsPollCreator)) return true;
-          return false;
-        });
+          comment so the user can see what they're replying to. Only the
+          signed-in identities allowed to reply are offered. */}
+      {replyAllowed.length > 0 && replyingTo === c.id && (() => {
         const effectiveReplyAs = (
-          replyAllowed.find((id) => id.kind === replyAsIdentity)?.kind
-          || replyAllowed[0]?.kind
-          || null
-        );
-        if (replyAllowed.length === 0) {
-          return (
-            <div className="thread__inline-reply">
-              <div className="thread__inline-reply-empty">
-                {isPollThread
-                  ? (ownerOfficialId
-                    ? "Only the person who started this poll, the page owner and this comment's author can reply."
-                    : "Only the person who started this poll and this comment's author can reply.")
-                  : "Only the page owner and this comment's author can reply."}
-                <button
-                  type="button"
-                  className="thread__inline-reply-cancel"
-                  onClick={() => { setReplyingTo(null); setReplyDraft(''); }}
-                  style={{ marginLeft: 8 }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          );
-        }
+          replyAllowed.find((id) => id.kind === replyAsIdentity) || replyAllowed[0]
+        ).kind;
         return (
         <div className="thread__inline-reply">
           <PostingAsPicker
@@ -1144,41 +1207,8 @@ function CommentRow({
         </div>
         );
       })()}
-      {/* "Show replies" toggle + nested children. Only on top-level
-          comments with at least one reply. */}
-      {!isReply && replies.length > 0 && (
-        <div className="thread__replies">
-          <button
-            type="button"
-            className="thread__replies-toggle"
-            onClick={onToggleReplies}
-            aria-expanded={showReplies}
-          >
-            {showReplies ? '⯆' : '⯈'} {showReplies ? 'Hide' : 'Show'} replies ({replies.length})
-          </button>
-          {showReplies && (
-            <div className="thread__replies-list">
-              {replies.map((r) => (
-                <CommentRow
-                  key={r.id}
-                  c={r}
-                  isReply
-                  citizen={citizen}
-                  rep={rep}
-                  candidate={candidate}
-                  setReplyingTo={setReplyingTo}
-                  onReact={onReact}
-                  onDelete={onDelete}
-                  onReport={onReport}
-                  reactPicker={reactPicker}
-                  onReactPick={onReactPick}
-                  onClosePicker={onClosePicker}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* "Show replies" toggle, the replies, and who else can join. */}
+      {repliesBlock}
     </div>
   );
 }

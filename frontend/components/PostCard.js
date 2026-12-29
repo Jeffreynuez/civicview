@@ -74,6 +74,9 @@ export default function PostCard({
   // Owner-only: when set, comment listing is filtered to this scope
   // server-side. Non-owners always pass null and see every comment.
   commentScope = null,
+  // A tapped notification about a conversation under this post:
+  // { commentId, at } (PageView). Opens the comments at it.
+  focusComment = null,
 }) {
   const [busy, setBusy] = useState(false);
   // Save / unsave this post to the viewing citizen's dashboard
@@ -180,6 +183,8 @@ export default function PostCard({
 
   // ── Comments ───────────────────────────────────────────────────────
   const [commentsOpen, setCommentsOpen] = useState(false);
+  // A notification about a conversation here was tapped: open at it.
+  useEffect(() => { if (focusComment) setCommentsOpen(true); }, [focusComment]);
 
   // ── AI availability ───────────────────────────────────────────────
   // Gates the post-summarize affordance below. If ANTHROPIC_API_KEY
@@ -688,9 +693,8 @@ export default function PostCard({
             signedIn={!!citizen || isOwner}
             onLoginRequired={onCitizenLoginRequired}
             onCountChange={(delta) => onCommentCountChanged?.(post.id, delta)}
-            ownerOfficialId={post.official_id}
-            ownerKind={null}
             commentScope={commentScope}
+            focus={focusComment}
           />
         </div>
       )}

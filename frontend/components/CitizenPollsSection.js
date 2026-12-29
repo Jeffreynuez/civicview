@@ -68,7 +68,11 @@ export default function CitizenPollsSection({
   // An archived page (2026-10-15) takes no new citizen polls; the ones
   // already there stay readable with their results.
   pageArchived = false,
+  // A tapped notification about a conversation on one of these polls:
+  // { surface, id, commentId, at } (PageView).
+  deepFocus = null,
 }) {
+  const focusFor = (poll) => (deepFocus?.surface === 'poll' && deepFocus.id === String(poll.id) ? deepFocus : null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -311,7 +315,7 @@ export default function CitizenPollsSection({
         <CitizenPollCard
           key={poll.id}
           poll={poll}
-          ownerOfficialId={officialId}
+          focus={focusFor(poll)}
           citizen={citizen}
           isOwner={isOwner}
           archived={false}
@@ -347,7 +351,7 @@ export default function CitizenPollsSection({
             <CitizenPollCard
               key={poll.id}
               poll={poll}
-              ownerOfficialId={officialId}
+              focus={focusFor(poll)}
               citizen={citizen}
               isOwner={isOwner}
               archived
@@ -564,7 +568,7 @@ function SectionBanner({ ownerName, pageClaimed, archivedCount, isOwner, onDismi
 // ─────────────────────────────────────────────────────────────────────
 function CitizenPollCard({
   poll,
-  ownerOfficialId,
+  focus = null,
   citizen,
   isOwner,
   archived,
@@ -576,6 +580,7 @@ function CitizenPollCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  useEffect(() => { if (focus) setCommentsOpen(true); }, [focus]);
   const [exploreOpen, setExploreOpen] = useState(false);
 
   const author = poll.author || {};
@@ -889,10 +894,8 @@ function CitizenPollCard({
           pollId={poll.id}
           signedIn={!!citizen || isOwner}
           onLoginRequired={onCitizenLoginRequired}
-          ownerOfficialId={ownerOfficialId}
-          ownerKind={null}
-          viewerIsPollCreator={isMine}
           archived={archived}
+          focus={focus}
         />
       )}
     </article>

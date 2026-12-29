@@ -110,7 +110,7 @@ const SHIPPED = [
   ['Candidate accounts', 'Self-serve login modal, admin-approved claim flow, dedicated dashboard. Shipped alongside the identity-model spec doc.'],
   ['Candidate page composer', 'Verified candidates can post + manage polls + run events on their own candidate page.'],
   ['Self-engagement', 'Reps + candidates can like, vote, and comment on their own posts and polls. Author badge surfaces page-owner voice in comment threads.'],
-  ['Reply threading (two-party)', 'Top-level comments are open to all citizens; replies are gated to the post creator + the original commenter only. Prevents citizen-vs-citizen pile-ons while keeping the rep ↔ constituent conversation flowing.'],
+  ['Reply threading with guests', 'Top-level comments are open to all citizens; replies are for the post creator + the original commenter. Either of them can bring in up to 3 other citizens, by invitation or by accepting a request, and every guest reply says how they got in. Always public to read. Prevents citizen-vs-citizen pile-ons while keeping the rep ↔ constituent conversation flowing.'],
   ['"On the ballot" home surface', 'Key election dates + a featured race.'],
   ['"Popular polls" home surface', 'Rep-authored and citizen-authored polls, mixed.'],
   ['"National activity" home surface', 'The most engaged posts from reps and candidates.'],

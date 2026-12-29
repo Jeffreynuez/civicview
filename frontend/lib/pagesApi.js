@@ -526,8 +526,8 @@ export async function listComments(postId, { scope, sort, filterBy, limit } = {}
 }
 
 // Phase 3 reply threading: pass parentCommentId to post a reply
-// under an existing top-level comment. Backend enforces the
-// two-party rule (post creator OR parent author only).
+// under an existing top-level comment. Backend decides who may: the
+// post creator, the parent's author, and the guests they brought in.
 // Phase 6: pass asIdentity to author the comment as a specific
 // identity (citizen / rep / candidate) when the user is signed
 // in to multiple.
@@ -900,8 +900,8 @@ export async function createCitizenPollComment(
   pollId, body, parentCommentId = null, asIdentity = null,
 ) {
   // Phase 3 reply threading — pass parentCommentId to post a reply
-  // inside an existing top-level thread. Backend two-party rule
-  // applies.
+  // inside an existing top-level thread. Who may is the backend's call
+  // (services/conversations.py).
   // Phase 6 — asIdentity selects which identity authors the comment
   // when the user is signed in to multiple.
   return request(`/api/citizen-polls/${pollId}/comments`, {
@@ -912,6 +912,20 @@ export async function createCitizenPollComment(
       as_identity: asIdentity || undefined,
     },
   });
+}
+
+// ── Guests in a conversation (guest replies, 2026-12-28) ────────────
+// surface: 'post' | 'poll', the kind of thread; commentId: the comment
+// the conversation hangs under. action: ask | withdraw | join | decline |
+// leave | invite | guests/<id>/accept, not-now, cancel or remove. body:
+// { as_identity, citizen_id } where the action takes them. Every action
+// answers with the conversation as the viewer now sees it.
+export async function conversationAction(surface, commentId, action, body = {}) {
+  return request(`/api/conversations/${surface}/${commentId}/${action}`, { method: 'POST', body });
+}
+
+export async function fetchInviteList(surface, commentId, asIdentity) {
+  return request(`/api/conversations/${surface}/${commentId}/invite-list?as_identity=${encodeURIComponent(asIdentity)}`);
 }
 
 export async function dismissPreClaimArchive(officialId) {

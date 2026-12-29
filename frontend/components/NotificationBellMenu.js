@@ -26,9 +26,10 @@ import { useCitizenAuth } from '@/lib/citizenAuth';
 import { useCandidateAuth } from '@/lib/candidateAuth';
 import { takeNotificationsOpenRequest } from '@/lib/notificationsOpen';
 import { notificationLink, openDeepLink } from '@/lib/deepLinks';
-import { replyPhrase } from '@/lib/replyText';
+import { CONVERSATION_KINDS, conversationNotice } from '@/lib/replyText';
 import LifecycleNotice, { LIFECYCLE_KINDS } from './LifecycleNotice';
 import ElectionReminderNotice from './ElectionReminderNotice';
+import GuestInviteNotice from './GuestInviteNotice';
 // The settings list (2026-10-17): one dropdown per kind of alert, then
 // timing. Shown in place of the inbox when the gear is tapped.
 import NotificationSettings from './NotificationSettings';
@@ -48,6 +49,8 @@ const NOTIF_CATEGORIES = [
   // Something of yours was hidden by moderation (2026-10-26), with a
   // way to appeal: time-limited (30 days), so near the top.
   { key: 'moderation_hidden', label: 'Moderation', byOfficial: false },
+  // Replies, and guests in a conversation (2026-12-28): requests to
+  // join, invitations (with Join), and a request accepted.
   { key: 'reply', label: 'Replies', byOfficial: false },
   { key: 'tracked_post', label: 'Posts & polls', byOfficial: true },
   { key: 'tracked_event', label: 'Events', byOfficial: true },
@@ -101,7 +104,8 @@ export default function NotificationBellMenu() {
   const notifGroups = useMemo(() => {
     const byKey = new Map();
     for (const n of notifItems) {
-      const catKey = LIFECYCLE_KINDS.has(n.kind) ? 'lifecycle' : n.kind;
+      const catKey = LIFECYCLE_KINDS.has(n.kind) ? 'lifecycle'
+        : CONVERSATION_KINDS.includes(n.kind) ? 'reply' : n.kind;
       const cat = NOTIF_CATEGORIES.find((c) => c.key === catKey) ||
         NOTIF_CATEGORIES.find((c) => c.key === 'other');
       if (!byKey.has(cat.key)) byKey.set(cat.key, { ...cat, items: [], unread: 0 });
@@ -392,8 +396,13 @@ export default function NotificationBellMenu() {
                   if (n.kind === 'election_reminder') {
                     return <ElectionReminderNotice key={n.id} notification={n} onOpen={onClickNotif} />;
                   }
+                  if (n.kind === 'guest_invite') {
+                    return <GuestInviteNotice key={n.id} notification={n} onOpen={onClickNotif} onAnswered={refreshNotifs} />;
+                  }
                   const p = n.payload || {};
                   const isUnread = !n.read_at;
+                  // Any kind this list does not know reads as a reply.
+                  const talk = conversationNotice(CONVERSATION_KINDS.includes(n.kind) ? n.kind : 'reply', p);
                   return (
                     <button
                       key={n.id}
@@ -440,8 +449,8 @@ export default function NotificationBellMenu() {
                           </>
                         ) : (
                           <>
-                            <span style={{ fontWeight: 800 }}>{p.replier_name || 'Someone'}</span>
-                            {' '}{replyPhrase(p)}
+                            <span style={{ fontWeight: 800 }}>{talk.who}</span>
+                            {' '}{talk.text}
                           </>
                         )}
                       </div>
@@ -449,7 +458,7 @@ export default function NotificationBellMenu() {
                         <div style={{ fontSize: '0.72rem', color: 'var(--cl-text-light)', marginTop: 2, lineHeight: 1.35 }}>
                           {n.kind === 'bill_update'
                             ? `${p.action_date ? p.action_date + ': ' : ''}${p.action}${p.more ? ` (and ${p.more} more)` : ''}`
-                            : `\u201c${p.preview || p.question}\u201d`}
+                            : `${talk?.latest ? talk.latest + ': ' : ''}\u201c${p.preview || p.question}\u201d`}
                         </div>
                       )}
                     </button>

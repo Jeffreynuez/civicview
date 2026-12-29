@@ -29,7 +29,7 @@ import {
   fetchActivityNotifications,
 } from '@/lib/pagesApi';
 import { notificationLink, openDeepLink, postDeepLink } from '@/lib/deepLinks';
-import { replyPhrase } from '@/lib/replyText';
+import { conversationNotice } from '@/lib/replyText';
 import { serverDate } from '@/lib/serverTime';
 
 const PAGE = 20;
@@ -226,8 +226,8 @@ export default function ActivityArchive({ identity }) {
                 onClick={() => openDeepLink(notificationLink('reply', p))}
               >
                 <div style={{ fontSize: '0.78rem', color: 'var(--cl-text)', fontWeight: 600 }}>
-                  <span style={{ fontWeight: 800 }}>{p.replier_name || 'Someone'}</span>
-                  {' '}{replyPhrase(p)}
+                  <span style={{ fontWeight: 800 }}>{conversationNotice('reply', p).who}</span>
+                  {' '}{conversationNotice('reply', p).text}
                 </div>
                 {p.preview && (
                   <div style={{ fontSize: '0.72rem', color: 'var(--cl-text-light)', marginTop: 2, lineHeight: 1.35 }}>
