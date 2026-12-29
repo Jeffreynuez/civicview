@@ -12,6 +12,7 @@ another.
 
     name_key(name)       the comparison form: letters and digits only,
                          accents dropped, case folded
+    name_matches(name, q) whether a name search for q finds the name
     clean_display_name   trims and collapses spaces; refuses a name with
                          no letters or digits
     name_conflict        why a new citizen can't use a name: another
@@ -64,6 +65,27 @@ def name_key(name: object) -> str:
     text = unicodedata.normalize("NFKD", str(name or ""))
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def name_words(name: object) -> list:
+    """A name as separate words, in the same form as name_key: "Tyrón
+    O'Brien-Smith" is ["tyron", "obrien", "smith"]."""
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = re.sub(r"['\u2019\u2018`]", "", text.casefold())
+    return re.findall(r"[^\W_]+", text)
+
+
+def name_matches(name: object, query: object) -> bool:
+    """What someone types in a name search finds this name: every word
+    typed starts a word of the name, in any order ("dem", "dee d" and
+    "demo dee" all find "Dee Demo"), or the name starts with it as
+    written without spaces."""
+    typed = name_words(query)
+    if not typed:
+        return False
+    words = name_words(name)
+    return all(any(w.startswith(t) for w in words) for t in typed) or name_key(name).startswith("".join(typed))
 
 
 def clean_display_name(raw: object) -> str:

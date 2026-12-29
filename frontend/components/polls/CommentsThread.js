@@ -260,6 +260,18 @@ export default function CommentsThread({
 
   useEffect(() => { load(); }, [load]);
 
+  // Someone signed in or out with the thread open: what they can do in
+  // each conversation, and their own likes, are the server's answer for
+  // that person, so ask again (2026-12-29). Before, "Ask to join" went
+  // on asking a person who had just signed in to sign in.
+  const viewerKey = [citizen?.id, rep?.id, candidate?.id].join('|');
+  const loadedFor = useRef(viewerKey);
+  useEffect(() => {
+    if (loadedFor.current === viewerKey) return;
+    loadedFor.current = viewerKey;
+    load();
+  }, [viewerKey, load]);
+
   // A notification tapped while this thread was already open: read it
   // again, so what the notification is about is there.
   const focusAt = focus?.at || null;
@@ -325,18 +337,22 @@ export default function CommentsThread({
   // A tapped notification: make sure the comment is among the ones
   // shown, unfold its replies and bring it into view, once per tap.
   const focusDone = useRef(null);
+  const focusTimer = useRef(null);
+  useEffect(() => () => clearTimeout(focusTimer.current), []);
   useEffect(() => {
-    if (!focus?.commentId || focusDone.current === focus.at || !topLevel.length) return undefined;
+    if (!focus?.commentId || focusDone.current === focus.at || !topLevel.length) return;
     const index = topLevel.findIndex((c) => c.id === focus.commentId);
     focusDone.current = focus.at;
-    if (index < 0) return undefined;  // deleted or hidden since
+    if (index < 0) return;  // deleted or hidden since
     setShown((n) => Math.max(n, index + 1));
     setExpandedReplies((prev) => new Set(prev).add(focus.commentId));
-    const t = setTimeout(() => {
+    // After the page's own scroll to the post. Not cleared when this
+    // runs again: the comments may load a second time meanwhile.
+    clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => {
       document.getElementById(`comment-${mode}-${focus.commentId}`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 350);  // after the page's own scroll to the post
-    return () => clearTimeout(t);
+    }, 350);
   }, [focus, topLevel, mode]);
 
   // Per-row engagement-identity picker. Multi-identity users get a

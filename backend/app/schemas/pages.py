@@ -412,6 +412,9 @@ class ConversationPerson(BaseModel):
     id: int  # the guest row, for accept / not now / cancel / remove
     citizen_id: int
     name: Optional[str] = None
+    # On a request: their newest comment on the same post or poll, which
+    # is already public there. None when they have not commented on it.
+    comment: Optional[str] = None
 
 
 class ConversationHosting(BaseModel):

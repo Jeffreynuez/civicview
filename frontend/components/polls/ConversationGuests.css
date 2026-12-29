@@ -20,14 +20,27 @@
   font-size: 12.5px; font-weight: 700;
 }
 .convo-box__seats { font-size: 11.5px; font-weight: 500; color: var(--cl-text-light); }
-.convo-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 0;
-}
+.convo-row { padding: 8px 0; }
 .convo-row + .convo-row, .convo-box__head + .convo-row { border-top: 1px solid var(--cl-border); }
 .convo-box__head + .convo-row { margin-top: 6px; }
+.convo-row__line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .convo-row__who { min-width: 0; overflow-wrap: anywhere; }
+.convo-row__names { display: flex; align-items: center; gap: 2px; }
 .convo-row__name { font-size: 12.5px; font-weight: 700; }
+.convo-row__more {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 28px; height: 28px; margin: -4px 0; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--cl-text-light); cursor: pointer;
+}
+.convo-row__more:hover { background: var(--cl-accent-soft); color: var(--cl-accent); }
+.convo-row__more svg { transition: transform 120ms; }
+.convo-row__more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.convo-row__comment {
+  margin-top: 4px; padding: 6px 10px;
+  border-left: 2px solid var(--cl-success-border);
+  color: var(--cl-text); font-size: 12px; line-height: 1.45;
+  white-space: pre-line; overflow-wrap: anywhere;
+}
 .convo-sub { font-size: 11.5px; color: var(--cl-text-light); line-height: 1.35; }
 .convo-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .convo-btn {
@@ -48,6 +61,19 @@
 .convo-link:disabled { opacity: 0.5; cursor: default; }
 .convo-link.is-block { display: block; margin-top: 4px; padding: 8px 0 2px; text-align: left; }
 .convo-invite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--cl-border); }
+.convo-invite .convo-row { padding: 5px 0; }
+.convo-invite__group {
+  margin-top: 10px; padding-bottom: 2px;
+  font-size: 11px; font-weight: 700; color: var(--cl-text-light);
+}
+.convo-invite__note { padding: 6px 0; }
+.convo-search {
+  width: 100%; box-sizing: border-box; min-height: 34px; margin-top: 8px; padding: 6px 12px;
+  border: 1px solid var(--cl-border-strong); border-radius: 999px;
+  background: var(--cl-card, #fff); color: var(--cl-text); font-family: inherit; font-size: 13px;
+}
+.convo-share { margin-top: 8px; padding: 8px 0; border-top: 1px solid var(--cl-border); }
+.convo-share .convo-search { border-radius: 8px; }
 .convo-invite__foot { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--cl-border); }
 .convo-error { margin-top: 6px; font-size: 11.5px; color: var(--cl-down, #8c2929); }
 

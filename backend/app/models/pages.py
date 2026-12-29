@@ -1598,6 +1598,11 @@ class CitizenAccount(Base):
     # left out of every invite list. Nullable, so the boot auto-migrate
     # adds it.
     guest_invites_off_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+    # Who may invite them while invitations are on (2026-12-29): NULL =
+    # anyone, who can also find them by name once they have posted
+    # something public; 'commented' = only into conversations on posts
+    # and polls they commented on. Nullable, for the same reason.
+    guest_invites_from: Mapped[Optional[str]] = mapped_column(String(16), default=None)
     # Admin moderation — mirrors RepAccount.suspended_at. When set,
     # the auth dependencies treat the account as not-signed-in and
     # the citizen-login endpoint refuses with a clear error.

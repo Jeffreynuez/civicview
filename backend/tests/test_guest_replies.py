@@ -14,9 +14,9 @@ a citizen's poll about an official, so every role is treated alike.
       from that side only and the person who asked is not told.
    3. The guest replies, labelled with how they got in. A fourth guest
       on one side is refused; the other side still has its own seats.
-   4. Invitations: only people who commented there, never the two sides,
-      suspended accounts or people who turned invitations off; nobody is
-      in without saying yes; one invitation per side; 14 days.
+   4. Invitations: people who commented there are listed, never the two
+      sides, suspended accounts or people who turned invitations off;
+      nobody is in without saying yes; one invitation per side; 14 days.
    5. Leaving and being removed: only by the side that brought them in;
       replies stay; the seat is free again only if they never replied.
    6. Asking: once, 10 waiting at most, withdraw, 14 days.
@@ -30,6 +30,9 @@ a citizen's poll about an official, so every role is treated alike.
       hidden one takes them with it.
   11. An official who left: no new guests, the ones in keep talking.
   12. The off switch, signed out, CSRF, speed limits, deleted accounts.
+  13. Name search (2026-12-29): finds people with something public
+      anywhere, never someone who has not posted; the three choices in
+      the invitations setting; a side sees what an asker wrote there.
 """
 import json
 import os
@@ -262,15 +265,25 @@ def main() -> int:
         gone = db.query(PostComment).filter(PostComment.citizen_id == max_.id).one()
         gone.deleted_at, gone.hide_reason = now, "admin_hidden"
         db.commit()
-        base = f"/api/conversations/post/{top}/invite-list"
-        r = c.get(base, headers=B)
+        base = f"/api/conversations/post/{top}/people"
+
+        def people_of(headers, q="", url=base, **extra):
+            slow()
+            return c.post(url, json={"q": q, **extra}, headers=headers)
+
+        r = people_of(B)
         people = {p["name"]: p for p in r.json()["people"]}
         check("4 the list is people who commented there, and nobody else", set(people) == {"Hal", "Ida", "Lee"},
               r.text)
-        check("4 their own public words, on one line", people["Ida"]["words"] == "Fix the roof first"
-              and set(people["Ida"]) == {"citizen_id", "name", "words", "invited", "guest_id"}, people)
-        check("4 only for the two sides", c.get(base, headers=H(hal)).status_code == 403
-              and c.get(base).status_code == 401)
+        check("4 with the comment they wrote there, newest first, and nothing else about them",
+              people["Ida"]["comment"] == "Fix   the\nroof first" and [p["name"] for p in r.json()["people"]]
+              == ["Lee", "Ida", "Hal"] and r.json()["total"] == 3 and r.json()["others"] == []
+              and set(people["Ida"]) == {"citizen_id", "name", "comment", "place", "invited", "guest_id", "used"}
+              and people["Ida"]["place"] is None, r.text)
+        check("4 what Copy link needs", r.json()["official_id"] == rep.official_id and r.json()["post_id"] == post4.id
+              and r.json()["poll_id"] is None)
+        check("4 only for the two sides", people_of(H(hal)).status_code == 403
+              and people_of({}).status_code in (401, 403))
         for who, why in ((never, "someone who never commented"), (jo, "a suspended account"),
                          (kit, "someone who turned invitations off"), (ben, "the commenter")):
             r = do("post", top, "invite", R, citizen_id=who.id)
@@ -310,13 +323,15 @@ def main() -> int:
               bell("citizen", ida.id, "guest_invite")[0][1]["state"] == "declined")
         r = do("post", top, "invite", B, citizen_id=ida.id)
         check("4 each side can invite a person once", r.status_code == 409 and "once" in r.text, r.text)
-        check("4 so they leave that side's list", "Ida" not in c.get(base, headers=B).text
-              and "Ida" in c.get(base, headers=R).text)
+        check("4 so they leave that side's list", "Ida" not in people_of(B).text and "Ida" in people_of(R).text)
+        got = people_of(B, "ida").json()["people"]
+        check("4 and a search says they were invited before", [(p["name"], p["used"]) for p in got] == [("Ida", True)], got)
         r = do("post", top, "invite", R, citizen_id=ida.id)
         check("4 the other side has its own one", r.status_code == 200, r.text)
         gid = r.json()["hosting"][0]["invited"][0]["id"]
         check("4 the list says Invited, with a way to cancel",
-              [p for p in c.get(base, headers=R).json()["people"] if p["name"] == "Ida"][0]["guest_id"] == gid)
+              [p for p in people_of(R).json()["people"] if p["name"] == "Ida"][0]["guest_id"] == gid)
+        check("4 the other side's invitation is not shown", "Ida" not in people_of(B, "ida").text)
         r = do("post", top, f"guests/{gid}/cancel", R)
         check("4 cancelled: the seat is free and Join no longer works", r.status_code == 200
               and r.json()["hosting"][0]["seats_used"] == 0 and do("post", top, "join", H(ida)).status_code == 409
@@ -420,7 +435,8 @@ def main() -> int:
         check("7 a side sees its own guests only", len(mine) == 1 and mine[0]["side"] == "owner"
               and len(mine[0]["guests"]) == 3, mine)
         keys = set(mine[0]["guests"][0]) | set(mine[0]["requests"][0]) if mine[0]["requests"] else set()
-        check("7 a name and nothing else about the person", keys <= {"id", "citizen_id", "name"}, keys)
+        check("7 a name, their public comment here, and nothing else about the person",
+              keys <= {"id", "citizen_id", "name", "comment"}, keys)
         both = fh.both(B, R)
         two = seen(url6, both, top6)[0]["conversation"]
         check("7 signed in as both sides: one box for each", [h["as_identity"] for h in two["hosting"]]
@@ -498,7 +514,7 @@ def main() -> int:
         als.set_choice(db, db.get(CitizenAccount, ben.id), "replies", "bell_push")
         r = c.patch("/api/alert-settings", json={"row": "guest_invites", "value": "off"}, headers=H(pia))
         check("9 the invitations switch", r.status_code == 200 and r.json()["guest_invites"] == "off"
-              and c.get("/api/alert-settings", headers=A).json()["guest_invites"] == "on"
+              and c.get("/api/alert-settings", headers=A).json()["guest_invites"] == "anyone"
               and c.patch("/api/alert-settings", json={"row": "guest_invites", "value": "maybe"}, headers=H(pia))
               .status_code == 422, r.text)
 
@@ -611,6 +627,92 @@ def main() -> int:
               and seen(url1, B, top1)[0]["conversation"]["hosting"][0]["seats_used"] == 2)
         check("12 the reply rule is written once", convo.require_can_reply.__module__ == "app.services.conversations"
               and db.query(PollComment).count() > 0)
+
+        # ── 13. finding people by name ───────────────────────────────
+        post13 = rep_post(rep, "Library hours")
+        url13 = f"/api/pages/posts/{post13.id}/comments"
+        top13 = say(url13, B, "Open Sundays?").json()["id"]
+        say(url13, R, "From May", top13)
+        base13 = f"/api/conversations/post/{top13}/people"
+        elsewhere = rep_post(rep2, "Another page")
+        away = f"/api/pages/posts/{elsewhere.id}/comments"
+        gone_post = rep_post(rep2, "Taken down later")
+        names = {n: person(n) for n in (
+            "Zoe Alvarez", "Zoé O'Brien", "Zoe Quiet", "Zoe Hidden", "Zoe Poller", "Zoe Shy", "Zoe Off", "Zoe Here",
+            "Maria Zoeller", "Bozoe Clown", "Zoe Gone")}
+        z = names.get
+        far_zoe = db.get(CitizenAccount, z("Zoe Alvarez").id)
+        far_zoe.state, far_zoe.congressional_district, far_zoe.city = "TX", "TX-07", "Houston"
+        db.commit()
+        for n in ("Zoe Alvarez", "Zoé O'Brien", "Zoe Shy", "Zoe Off", "Maria Zoeller", "Bozoe Clown"):
+            say(away, H(z(n)), f"Written elsewhere by {n}")
+        say(url13, H(z("Zoe Here")), "I work there")
+        say(f"/api/pages/posts/{gone_post.id}/comments", H(z("Zoe Gone")), "On a post that is taken down")
+        gone_post.deleted_at = now
+        hid = say(away, H(z("Zoe Hidden")), "Hidden words").json()["id"]
+        row = db.get(PostComment, hid)
+        row.deleted_at, row.hide_reason = now, "admin_hidden"
+        poll_about(None, z("Zoe Poller"))
+        db.commit()
+        for n, v in (("Zoe Shy", "commented"), ("Zoe Off", "off")):
+            slow()
+            r = c.patch("/api/alert-settings", json={"row": "guest_invites", "value": v}, headers=H(z(n)))
+            check(f"13 the setting takes {v}", r.status_code == 200 and r.json()["guest_invites"] == v, r.text)
+
+        def find(q, headers=B):
+            r = people_of(headers, q, url=base13)
+            return [p["name"] for p in r.json()["people"]], [p["name"] for p in r.json()["others"]], r.json()
+
+        here, others, data = find("zoe")
+        check("13 people who commented here come first, then anyone with something public",
+              here == ["Zoe Here"] and set(others) == {"Zoe Alvarez", "Zoé O'Brien", "Zoe Poller", "Maria Zoeller"},
+              (here, others))
+        check("13 never someone who has not posted, was hidden or taken down, or said no",
+              not {"Zoe Quiet", "Zoe Hidden", "Zoe Gone", "Zoe Shy", "Zoe Off"} & set(here + others), others)
+        check("13 a word has to start with what was typed", "Bozoe Clown" not in others)
+        info = {p["name"]: p for p in data["others"]}
+        check("13 with the district their comments show, and no words from elsewhere",
+              info["Zoe Alvarez"]["place"] == "TX-07" and info["Zoe Alvarez"]["comment"] is None
+              and "Written elsewhere" not in json.dumps(data), info)
+        for typed, want in (("alvarez zoe", ["Zoe Alvarez"]), ("obrien", ["Zoé O'Brien"]), ("ZOE O\u2019B", ["Zoé O'Brien"]),
+                            ("zoealv", ["Zoe Alvarez"]), ("zoe quiet", []), ("%", []), ("z", []), ("ben back", []),
+                            ("rae reply", [])):
+            check(f"13 typing {typed!r}", find(typed)[1] == want, find(typed)[1])
+        r = do("post", top13, "invite", B, citizen_id=z("Zoe Alvarez").id)
+        check("13 someone found by name can be invited, and told", r.status_code == 200
+              and [p["name"] for p in r.json()["hosting"][0]["invited"]] == ["Zoe Alvarez"]
+              and [p["title"] for p in PUSHES] == ["Ben Back invited you to a conversation"], (r.text, PUSHES))
+        check("13 the search then shows them as invited", [(p["invited"], p["guest_id"] is not None)
+              for p in find("zoe alv")[2]["others"]] == [(True, True)])
+        for n in ("Zoe Quiet", "Zoe Shy", "Zoe Off", "Zoe Hidden", "Zoe Gone"):
+            r = do("post", top13, "invite", B, citizen_id=z(n).id)
+            check(f"13 {n} can't be invited by guessing the number either", r.status_code == 409
+                  and r.json()["detail"] == "They can't be invited to this conversation.", r.text)
+        say(url13, H(z("Zoe Shy")), "Now I commented here")
+        check("13 only where I commented: listed on a post they commented on", "Zoe Shy" in find("")[0]
+              and do("post", top13, "invite", B, citizen_id=z("Zoe Shy").id).status_code == 200)
+        check("13 the official can search the same way", find("zoe poller", R)[1] == ["Zoe Poller"])
+        slow()
+        codes = [c.post(base13, json={"q": "zoe"}, headers=B).status_code for _ in range(122)]
+        check("13 searching has its own speed limit", codes[-1] == 429 and 429 not in codes[:120], codes[-3:])
+        slow()
+        no_csrf = {k: v for k, v in B.items() if k != "X-CSRF-Token"}
+        check("13 and needs the CSRF token", c.post(base13, json={"q": "zoe"}, headers=no_csrf).status_code == 403)
+
+        # What an asker wrote on the same post, for the side deciding.
+        do("post", top13, "ask", H(z("Zoe Here")))
+        do("post", top13, "ask", H(z("Maria Zoeller")))
+        reqs = {q["name"]: q for q in seen(url13, B, top13)[0]["conversation"]["hosting"][0]["requests"]}
+        check("13 a request shows the comment they wrote here, or that there is none",
+              reqs["Zoe Here"]["comment"] == "I work there" and reqs["Maria Zoeller"]["comment"] is None, reqs)
+        crowd13 = [person(f"Many {i:02d}") for i in range(60)]
+        db.add_all([PostComment(post_id=post13.id, citizen_id=p.id, citizen_display_name=p.display_name,
+                                body=f"Comment {i}") for i, p in enumerate(crowd13)])
+        db.commit()
+        here, _others, data = find("")
+        check("13 a crowd: 50 at a time, and how many there are", len(here) == 50 and data["total"] == 61
+              and here[0] == "Many 59", (len(here), data["total"], here[:2]))
+        check("13 a search reaches the ones past the 50", find("many 03")[0] == ["Many 03"])
 
     db.close()
     return check.exit_code()

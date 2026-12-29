@@ -52,6 +52,7 @@ import {
   filterPosts,
 } from '@/lib/pagesApi';
 import { branchCounts as countBranches, filterByBranches, aiPresetPrompt } from '@/lib/feedFilters';
+import { readDeepHash } from '@/lib/deepLinks';
 import FeedCard from '@/components/polls/FeedCard';
 import NewItemsPill from '@/components/NewItemsPill';
 import PollDemographicsPicker from '@/components/polls/PollDemographicsPicker';
@@ -329,6 +330,35 @@ export function GrassrootsFeed({ tab = 'polls' }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // '/polls#poll-12-c34' (2026-12-29): a copied link or a notification
+  // about a conversation on a poll that has no page of its own. Bring
+  // the poll in if it is not on this page of the feed, and open its
+  // comments there. A poll that has closed since is left alone.
+  const [deepFocus, setDeepFocus] = useState(null);
+  useEffect(() => {
+    if (tab !== 'polls') return undefined;
+    const readHash = () => {
+      const target = readDeepHash(window.location.hash);
+      if (target?.surface === 'poll' && target.commentId) setDeepFocus({ ...target, at: Date.now() });
+    };
+    readHash();
+    window.addEventListener('hashchange', readHash);
+    return () => window.removeEventListener('hashchange', readHash);
+  }, [tab]);
+  const deepDone = useRef(null);
+  useEffect(() => {
+    if (!deepFocus || loading || deepDone.current === deepFocus.at) return;
+    deepDone.current = deepFocus.at;
+    const found = items.find((it) => String(it.id) === deepFocus.id);
+    if (found) { setOpenCommentId(found.id); return; }
+    fetchPollsFeed({ ids: [deepFocus.id], limit: 1 }).then(({ data }) => {
+      const poll = (data?.items || []).find((it) => String(it.id) === deepFocus.id);
+      if (!poll) return;
+      setItems((prev) => [poll, ...prev.filter((it) => it.id !== poll.id)]);
+      setOpenCommentId(poll.id);
+    });
+  }, [deepFocus, loading, items]);
+
   // Append the next page (infinite scroll). Polls use the keyset
   // `cursor`; posts use `postsOffset`. No-op while an AI filter is
   // active (that mode loads a single larger batch with has_more=false).
@@ -358,7 +388,10 @@ export function GrassrootsFeed({ tab = 'polls' }) {
       return;
     }
     setLoadMoreError(false);
-    setItems((prev) => [...prev, ...(data.items || [])]);
+    setItems((prev) => {
+      const have = new Set(prev.map((it) => it.id));
+      return [...prev, ...(data.items || []).filter((it) => !have.has(it.id))];
+    });
     setCursor(data.next_cursor || null);
     setPostsOffset(typeof data.next_offset === 'number' ? data.next_offset : postsOffset);
     setHasMore(!!data.has_more);
@@ -672,6 +705,7 @@ export function GrassrootsFeed({ tab = 'polls' }) {
               kind={tab === "posts" ? "post" : "poll"}
               isCommentsOpen={openCommentId === p.id}
               onToggleComments={() => toggleComments(p.id)}
+              focusComment={deepFocus && deepFocus.id === String(p.id) ? deepFocus : null}
               signedIn={signedIn}
               onLoginRequired={requestCitizenLogin}
               // Preferred: shallow-merge the patch into the matching

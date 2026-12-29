@@ -67,7 +67,9 @@ function postDeepLink(officialId, postId, commentId) {
 
 function pollDeepLink(officialId, pollId, postId, commentId) {
   if (postId !== undefined && postId !== null && postId !== '') return postDeepLink(officialId, postId);
-  if (!officialId) return '/polls';
+  // No page: the Polls feed, opened at the poll when it is about a
+  // conversation on it (2026-12-29).
+  if (!officialId) return pollId && commentPart(commentId) ? '/polls#poll-' + pollId + commentPart(commentId) : '/polls';
   return '/?page=' + encodeURIComponent(String(officialId))
     + (pollId ? '#poll-' + encodeURIComponent(String(pollId)) + commentPart(commentId) : '');
 }

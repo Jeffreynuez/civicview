@@ -30,7 +30,9 @@ but the limiter still blunts credential-less spray):
 
   • GUESTS: asking to join a conversation and inviting someone to one
       (2026-12-28; each one rings somebody's bell): 20 hits / 10 min.
-      The other conversation actions count as ENGAGE.
+      The other conversation actions count as ENGAGE. Looking for people
+      to invite (/people, 2026-12-29, one request per pause in typing)
+      has its own bucket: 120 hits / 10 min.
 
 A further bucket, AI, covers the routes that spend the daily AI budget
 (40 hits / 10 min, any method, anonymous callers keyed by IP). See
@@ -70,6 +72,7 @@ _CREATE_RE = re.compile(
 
 # Guests in a conversation (routers/conversations.py, 2026-12-28).
 _GUEST_NOTICE_RE = re.compile(r"^/api/conversations/[^/]+/\d+/(ask|invite)$")
+_GUEST_PEOPLE_RE = re.compile(r"^/api/conversations/[^/]+/\d+/people$")
 _GUEST_RE = re.compile(r"^/api/conversations/[^/]+/\d+/(withdraw|join|decline|leave|guests/\d+/[a-z-]+)$")
 
 _PUSH_RE = re.compile(r"^/api/push/(web/)?(register|unbind|unregister)$")
@@ -106,6 +109,7 @@ RESET_LIMIT, RESET_WINDOW = 5, 3600.0
 WAITLIST_LIMIT, WAITLIST_WINDOW = 5, 3600.0
 PUSH_LIMIT, PUSH_WINDOW = 60, 600.0
 GUEST_LIMIT, GUEST_WINDOW = 20, 600.0
+PEOPLE_LIMIT, PEOPLE_WINDOW = 120, 600.0
 
 
 def _caller_key(request: Request) -> str:
@@ -155,6 +159,8 @@ class EngagementRateLimitMiddleware(BaseHTTPMiddleware):
             scope, limit, window = "push", PUSH_LIMIT, PUSH_WINDOW
         elif _GUEST_NOTICE_RE.match(path):
             scope, limit, window = "guests", GUEST_LIMIT, GUEST_WINDOW
+        elif _GUEST_PEOPLE_RE.match(path):
+            scope, limit, window = "people", PEOPLE_LIMIT, PEOPLE_WINDOW
         elif _ENGAGE_RE.match(path) or _GUEST_RE.match(path):
             scope, limit, window = "engage", ENGAGE_LIMIT, ENGAGE_WINDOW
         if scope is None:
@@ -172,6 +178,8 @@ class EngagementRateLimitMiddleware(BaseHTTPMiddleware):
                     else "You\u2019ve asked or invited a lot of people in a short time. Wait a few "
                     "minutes and try again."
                     if scope == "guests"
+                    else "Too many searches in a short time. Wait a few minutes and try again."
+                    if scope == "people"
                     else "Too many AI requests in a short time. Wait a few minutes and try again."
                     if scope == "ai"
                     else "Too many password reset requests. Try again in an hour."

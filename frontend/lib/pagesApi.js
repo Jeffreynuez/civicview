@@ -924,8 +924,12 @@ export async function conversationAction(surface, commentId, action, body = {}) 
   return request(`/api/conversations/${surface}/${commentId}/${action}`, { method: 'POST', body });
 }
 
-export async function fetchInviteList(surface, commentId, asIdentity) {
-  return request(`/api/conversations/${surface}/${commentId}/invite-list?as_identity=${encodeURIComponent(asIdentity)}`);
+// Who a side can invite: { people, total, others }. query searches by
+// name; it goes in the body, so what is typed never lands in a URL.
+export async function fetchPeopleToInvite(surface, commentId, asIdentity, query = '') {
+  return request(`/api/conversations/${surface}/${commentId}/people`, {
+    method: 'POST', body: { as_identity: asIdentity, q: query },
+  });
 }
 
 export async function dismissPreClaimArchive(officialId) {

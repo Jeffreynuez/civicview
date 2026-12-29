@@ -43,11 +43,14 @@ export function postDeepLink(officialId, postId, commentId) {
 /**
  * A poll (2026-10-17): a post's poll opens its post; a citizen poll
  * opens its page at '#poll-<id>' (PageView scrolls to and pulses the
- * card); a standalone poll, which has no page, opens the Polls feed.
+ * card); a standalone poll, which has no page, opens the Polls feed
+ * (app/polls/page.js opens it at the conversation).
  */
 export function pollDeepLink(officialId, pollId, postId, commentId) {
   if (postId !== undefined && postId !== null && postId !== '') return postDeepLink(officialId, postId);
-  if (!officialId) return '/polls';
+  // No page: the Polls feed, opened at the poll when it is about a
+  // conversation on it (2026-12-29).
+  if (!officialId) return pollId && commentPart(commentId) ? '/polls#poll-' + pollId + commentPart(commentId) : '/polls';
   return '/?page=' + encodeURIComponent(String(officialId))
     + (pollId ? '#poll-' + encodeURIComponent(String(pollId)) + commentPart(commentId) : '');
 }
@@ -86,6 +89,18 @@ export function notificationLink(kind, payload) {
     default:
       return postDeepLink(p.official_id, kind === 'tracked_post' ? p.post_id : null);
   }
+}
+
+/**
+ * The full address of a conversation, to copy and send to anyone
+ * ("Copy link" when inviting, 2026-12-29). where: { official_id,
+ * post_id, poll_id }. It opens the comments at that conversation, with
+ * Ask to join for whoever follows it.
+ */
+export function conversationUrl(where, commentId) {
+  const path = notificationLink('reply', { ...where, conversation: `${where.poll_id ? 'poll' : 'post'}-${commentId}` });
+  const here = typeof window !== 'undefined' ? window.location.origin : '';
+  return (/^https?:/.test(here) ? here : 'https://civicview.app') + (path || '/');
 }
 
 /**

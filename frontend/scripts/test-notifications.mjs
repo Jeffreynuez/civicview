@@ -175,9 +175,13 @@ await check('3 an invitation offers Join only while it is open', () => {
   assert.equal(replies.inviteState({ state: 'joined', expires_at: '2027-01-01T00:00:00' }, now), 'joined');
   assert.equal(replies.inviteState({}, now), 'closed');
 });
-await check('4 invitations are one switch, on or off', () => {
-  assert.deepEqual(prefs.GUEST_INVITES_ROW.choices, ['on', 'off']);
-  assert.equal(prefs.GUEST_INVITES_ROW.key, 'guest_invites');
+await check('4 invitations: anyone, where I commented, or off, as the server has them', () => {
+  const row = prefs.GUEST_INVITES_ROW;
+  assert.equal(row.key, 'guest_invites');
+  assert.deepEqual(row.choices, ['anyone', 'commented', 'off']);
+  for (const c of row.choices) assert.ok(row.choiceLabels[c], c);
+  const server = readFileSync(path.join(root, '../backend/app/services/conversations.py'), 'utf8');
+  assert.ok(server.includes('ANYONE, COMMENTED, OFF = "anyone", "commented", "off"'));
 });
 
 const links = await load('lib/deepLinks.js');
@@ -187,6 +191,10 @@ await check('3 a conversation opens at its comment, and the page reads it back',
     assert.equal(links.notificationLink(kind, { official_id: 'X1', poll_id: 4, conversation: 'poll-7' }), '/?page=X1#poll-4-c7');
     assert.equal(links.notificationLink(kind, { official_id: 'X1', post_id: 9, conversation: '"><b>' }), '/?page=X1#post-9');
   }
+  // A poll with no page of its own opens the Polls feed at it.
+  assert.equal(links.notificationLink('guest_invite', { official_id: '', poll_id: 4, conversation: 'poll-7' }), '/polls#poll-4-c7');
+  assert.equal(links.conversationUrl({ official_id: 'X 1', post_id: 9 }, 34), 'https://civicview.app/?page=X%201#post-9-c34');
+  assert.equal(links.conversationUrl({ official_id: null, poll_id: 4 }, 7), 'https://civicview.app/polls#poll-4-c7');
   assert.deepEqual(links.readDeepHash('#post-9-c34'), { surface: 'post', id: '9', commentId: 34 });
   assert.deepEqual(links.readDeepHash('#poll-4-c7'), { surface: 'poll', id: '4', commentId: 7 });
   assert.deepEqual(links.readDeepHash('#post-9'), { surface: 'post', id: '9', commentId: null });

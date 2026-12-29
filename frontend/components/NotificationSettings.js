@@ -16,7 +16,7 @@
  *                     Safari, Turn on shows the Add to Home Screen guide
  *   one row per kind  a dropdown: Bell and push, Bell only, Off (and
  *                     email where there is one)
- *   Conversation invitations (On or Off, 2026-12-28), Weekly email digest
+ *   Conversation invitations (who may, 2026-12-28), Weekly email digest
  *   Quiet hours, Push alerts, Notification details (the app, and
  *                     browsers that can get web push)
  *
@@ -292,7 +292,10 @@ export default function NotificationSettings({ variant = 'bell' }) {
                 );
               })}
               {data.guest_invites && (
-                <Row title={GUEST_INVITES_ROW.label} sub={GUEST_INVITES_ROW.hint}>
+                <Row
+                  title={GUEST_INVITES_ROW.label}
+                  sub={GUEST_INVITES_ROW.hintFor[data.guest_invites] || GUEST_INVITES_ROW.hint}
+                >
                   <Dropdown
                     ariaLabel={GUEST_INVITES_ROW.label}
                     value={data.guest_invites}

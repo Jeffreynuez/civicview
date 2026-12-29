@@ -10,9 +10,11 @@ One row per request, so two devices, or a device and an email's
 unsubscribe link, never undo each other's changes (the synced prefs
 blob is replaced whole, which is why the list is not stored there).
 The weekly email digest is a row too ("digest": "weekly" | "off"),
-backed by CitizenAccount.digest_opt_in. So is "guest_invites": "on" |
-"off" (2026-12-28), backed by guest_invites_off_at: off leaves the
-citizen out of every list of people to invite into a conversation.
+backed by CitizenAccount.digest_opt_in. So is "guest_invites"
+(2026-12-28): who may invite the citizen into a conversation. "anyone"
+(who can also find them by name once they have posted something public),
+"commented" (only on posts and polls they commented on) or "off". Backed
+by guest_invites_off_at and guest_invites_from.
 Rules and storage: services/alert_settings.py.
 """
 from __future__ import annotations
@@ -33,7 +35,6 @@ from app.services import conversations
 router = APIRouter()
 
 DIGEST_CHOICES = ("weekly", "off")
-GUEST_INVITE_CHOICES = ("on", "off")
 
 
 def _require(citizen: Optional[CitizenAccount]) -> CitizenAccount:
@@ -51,9 +52,7 @@ def _payload(citizen: CitizenAccount) -> dict:
         "digest": "weekly" if citizen.digest_opt_in else "off",
         # None while guest replies are switched off (GUEST_REPLIES_ENABLED):
         # the app then leaves the row out.
-        "guest_invites": (
-            ("off" if citizen.guest_invites_off_at else "on") if conversations.guests_enabled() else None
-        ),
+        "guest_invites": conversations.invites_from(citizen) if conversations.guests_enabled() else None,
         # A demo account's generated address receives no mail.
         "email_available": bool(citizen.email) and not is_demo_email(citizen.email),
     }
@@ -83,10 +82,11 @@ def patch_alert_setting(
         db.add(citizen)
         db.commit()
     elif body.row == "guest_invites":
-        if body.value not in GUEST_INVITE_CHOICES:
+        if body.value not in conversations.INVITE_CHOICES:
             raise HTTPException(status_code=422, detail="Unknown choice.")
-        citizen.guest_invites_off_at = None if body.value == "on" else (
-            citizen.guest_invites_off_at or datetime.utcnow())
+        citizen.guest_invites_off_at = (
+            (citizen.guest_invites_off_at or datetime.utcnow()) if body.value == conversations.OFF else None)
+        citizen.guest_invites_from = conversations.COMMENTED if body.value == conversations.COMMENTED else None
         db.add(citizen)
         db.commit()
     else:

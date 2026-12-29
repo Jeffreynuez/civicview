@@ -84,18 +84,20 @@ export const DIGEST_ROW = {
 };
 
 /**
- * Invitations into a conversation (guest replies, 2026-12-28;
- * CitizenAccount.guest_invites_off_at). Off leaves the citizen out of
- * every list of people to invite. Where an invitation arrives follows
- * the replies row, so this one is only on or off. The server leaves it
- * out of the settings while guest replies are switched off.
+ * Invitations into a conversation (guest replies, 2026-12-28). Who may
+ * invite the citizen (backend services/conversations.py INVITE_CHOICES):
+ * anyone, who can also find them by name once they have posted something
+ * public; only on posts and polls they commented on; or nobody. Where an
+ * invitation arrives follows the replies row. The server leaves this out
+ * of the settings while guest replies are switched off.
  */
 export const GUEST_INVITES_ROW = {
   key: 'guest_invites',
   label: 'Conversation invitations',
-  hint: 'On posts and polls you commented on',
-  choices: ['on', 'off'],
-  choiceLabels: { on: 'On', off: 'Off' },
+  hint: 'Who can invite you. Once you have posted, anyone can also find you by name.',
+  hintFor: { commented: 'Only on posts and polls you commented on. Nobody finds you by name.', off: 'Nobody can invite you' },
+  choices: ['anyone', 'commented', 'off'],
+  choiceLabels: { anyone: 'Anyone', commented: 'Where I commented', off: 'Off' },
 };
 
 /** True when a choice sends email. */
