@@ -25,7 +25,8 @@ permissions:
 
 jobs:
   test-scripts:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: that became 26.04, which has no 3.14.3 (.python-version).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -45,7 +46,7 @@ jobs:
         run: python -m pytest
 
   postgres-boot:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
