@@ -2186,7 +2186,7 @@ def create_comment(
     # subscriber model yet).
     if parent_id is not None:
         try:
-            from app.services.notifications_inapp import emit_reply_notification
+            from app.services.notifications_inapp import emit_conversation_notifications, push_reply_bg
             # `parent` was loaded earlier in the reply-validation
             # block; reuse that object to avoid a second SELECT.
             replier_name = (
@@ -2194,16 +2194,18 @@ def create_comment(
                 else candidate.display_name if candidate is not None
                 else citizen.display_name
             )
-            note = emit_reply_notification(
+            # Everyone already in the conversation (2026-12-28), so the
+            # post's owner hears it when the commenter writes back.
+            notes = emit_conversation_notifications(
                 db, reply=comment, parent=parent,
                 replier_display_name=replier_name,
                 official_id=post.official_id,
             )
             # The phone push (citizens only), after the moderation pass
             # queued above, so a flagged reply is not pushed (2026-10-17).
-            if note is not None and note.recipient_kind == "citizen":
-                from app.services.notifications_inapp import push_reply_bg
-                bg_tasks.add_task(push_reply_bg, note.id, "post_comment")
+            for note in notes:
+                if note.recipient_kind == "citizen":
+                    bg_tasks.add_task(push_reply_bg, note.id, "post_comment")
         except Exception:
             # Don't let a notification-emission bug fail the comment
             # write — the user has already seen their comment land,

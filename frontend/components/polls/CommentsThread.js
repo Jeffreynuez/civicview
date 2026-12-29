@@ -117,9 +117,12 @@ export default function CommentsThread({
   // Two-party reply gate inputs — passed in by FeedCard so we can
   // mirror the rep/candidate-page rule on the /polls + /posts feed:
   // only the page owner (rep / candidate whose official_id matches
-  // ownerOfficialId) and the parent comment's author may reply.
+  // ownerOfficialId) and the parent comment's author may reply. On a
+  // citizen poll, so may the citizen who started the poll
+  // (viewerIsPollCreator): the same three the backend allows.
   ownerOfficialId = null,
   ownerKind = null, // 'rep' | 'candidate' | 'citizen' | 'standalone' | null
+  viewerIsPollCreator = false,
   // When true the parent entity is closed/archived: the thread stays
   // readable but no new comments or replies are allowed. Used by closed
   // citizen polls (the read view + existing replies remain visible).
@@ -355,15 +358,20 @@ export default function CommentsThread({
   // per-row replyDraft state instead of the top composer's draft, so
   // the two composers don't share text. Called from the CommentRow's
   // inline reply form.
-  const handlePostReply = async (parentId) => {
+  // asIdentity is the one the row's "Posting as" pill shows. It comes in
+  // with the call: replyAsIdentity is only set once someone uses the
+  // picker, so falling back to the top composer's identity sent a
+  // rep's reply as their citizen account, and the server refused it.
+  const handlePostReply = async (parentId, asIdentity) => {
     if (!signedIn) { onLoginRequired?.(); return; }
     const text = (replyDraft || '').trim();
     if (!text || replyBusy || parentId == null) return;
     setReplyBusy(true);
     setReplyError(null);
+    const replyAs = asIdentity || replyAsIdentity || activeIdentity;
     const create = mode === 'poll'
-      ? createCitizenPollComment(pollId, text, parentId, replyAsIdentity || activeIdentity)
-      : createComment(postId, text, parentId, replyAsIdentity || activeIdentity);
+      ? createCitizenPollComment(pollId, text, parentId, replyAs)
+      : createComment(postId, text, parentId, replyAs);
     const { error: err } = await create;
     setReplyBusy(false);
     if (err) {
@@ -744,6 +752,8 @@ export default function CommentsThread({
               candidate={candidate}
               ownerOfficialId={ownerOfficialId}
               ownerKind={ownerKind}
+              viewerIsPollCreator={mode === 'poll' && viewerIsPollCreator}
+              isPollThread={mode === 'poll'}
               engageIdentities={engageIdentities}
               replyAsIdentity={replyAsIdentity}
               setReplyAsIdentity={setReplyAsIdentity}
@@ -801,6 +811,8 @@ function CommentRow({
   candidate,
   ownerOfficialId,
   ownerKind,
+  viewerIsPollCreator = false,
+  isPollThread = false,
   engageIdentities = [],
   replyAsIdentity,
   setReplyAsIdentity,
@@ -1044,18 +1056,23 @@ function CommentRow({
       {/* Inline reply composer — renders just under the target
           comment so the user can see what they're replying to.
           Two-party gate: only the page owner (rep / candidate whose
-          id matches ownerOfficialId) and the parent comment's
-          author may reply. The filtered list drives the
-          PostingAsPicker's options so a non-allowed identity
-          never appears as a choice. */}
+          id matches ownerOfficialId), the parent comment's author
+          and, on a citizen poll, the citizen who started it may
+          reply. The filtered list drives the PostingAsPicker's
+          options so a non-allowed identity never appears as a
+          choice. */}
       {!isReply && replyingTo === c.id && (() => {
         const repOwnsThisPage = !!(rep && ownerOfficialId && rep.official_id === ownerOfficialId);
         const candOwnsThisPage = !!(candidate && ownerOfficialId && candidate.candidate_id === ownerOfficialId);
         const isCommentAuthor = !!(citizen && c.citizen_id != null && c.citizen_id === citizen.id);
+        // A rep or candidate can comment on another official's post from
+        // the feeds, so they may be this comment's author too.
+        const repWroteThis = !!(rep && c.author_rep_id != null && c.author_rep_id === rep.id);
+        const candWroteThis = !!(candidate && c.author_candidate_id != null && c.author_candidate_id === candidate.id);
         const replyAllowed = (engageIdentities || []).filter((id) => {
-          if (id.kind === 'rep' && repOwnsThisPage) return true;
-          if (id.kind === 'candidate' && candOwnsThisPage) return true;
-          if (id.kind === 'citizen' && isCommentAuthor) return true;
+          if (id.kind === 'rep' && (repOwnsThisPage || repWroteThis)) return true;
+          if (id.kind === 'candidate' && (candOwnsThisPage || candWroteThis)) return true;
+          if (id.kind === 'citizen' && (isCommentAuthor || viewerIsPollCreator)) return true;
           return false;
         });
         const effectiveReplyAs = (
@@ -1067,7 +1084,11 @@ function CommentRow({
           return (
             <div className="thread__inline-reply">
               <div className="thread__inline-reply-empty">
-                Only the page owner and this comment's author can reply.
+                {isPollThread
+                  ? (ownerOfficialId
+                    ? "Only the person who started this poll, the page owner and this comment's author can reply."
+                    : "Only the person who started this poll and this comment's author can reply.")
+                  : "Only the page owner and this comment's author can reply."}
                 <button
                   type="button"
                   className="thread__inline-reply-cancel"
@@ -1111,12 +1132,7 @@ function CommentRow({
             <button
               type="button"
               className="thread__inline-reply-post"
-              onClick={() => {
-                if (effectiveReplyAs && replyAsIdentity !== effectiveReplyAs) {
-                  setReplyAsIdentity(effectiveReplyAs);
-                }
-                onPostReply(c.id);
-              }}
+              onClick={() => onPostReply(c.id, effectiveReplyAs)}
               disabled={!signedIn || replyBusy || !(replyDraft || '').trim()}
             >
               {replyBusy ? 'Posting…' : 'Post reply'}

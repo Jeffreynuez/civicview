@@ -119,7 +119,7 @@ off) sends who posted and what.
 | --- | --- |
 | Officials you track | New update from an official you track |
 | Events | New event from an official you track |
-| Replies | New reply to your comment |
+| Replies | New reply to your comment, or New reply in your conversation (you are in it, but the comment is someone else's) |
 | Bill updates | Update on a bill you track |
 | Poll results | Results are in for a poll you voted in |
 | Election reminders | Election reminder |

@@ -142,6 +142,16 @@ await check('4 bill updates say federal, and nothing promises state bills', () =
   assert.doesNotMatch(copy, /state bill/i);
 });
 
+const replies = await load('lib/replyText.js');
+await check('3 a reply says whose conversation it is', () => {
+  assert.equal(replies.replyPhrase({ relation: 'conversation' }), 'replied in your conversation');
+  assert.equal(replies.replyPhrase({}), 'replied to your comment');
+  assert.equal(replies.replyPhrase(undefined), 'replied to your comment');
+  // The push title is written on the server; keep the words in step.
+  const server = readFileSync(path.join(root, '../backend/app/services/notifications_inapp.py'), 'utf8');
+  assert.ok(server.includes('replied in your conversation') && server.includes('replied to your comment'));
+});
+
 const links = await load('lib/deepLinks.js');
 await check('3 each kind opens the right place', () => {
   assert.equal(links.notificationLink('tracked_post', { official_id: 'X1', post_id: 9 }), '/?page=X1#post-9');

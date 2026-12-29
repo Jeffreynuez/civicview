@@ -435,7 +435,11 @@ Jeffrey's decisions, `feat/phone-notifications`. Runbook:
   even on a daily or weekly phone.
 - **Replies** push to citizens only, after the moderation screen; reps
   and candidates get no reply pushes (Jeffrey, 2026-07-26). Replies on
-  citizen polls notify too.
+  citizen polls notify too. Everyone already in the conversation is
+  told except the person who wrote the reply (2026-12-28): the comment's
+  author ("replied to your comment") and whoever has replied under it
+  ("replied in your conversation", payload `relation`). An owner who has
+  not replied yet is not in it, so new comments never ring their bell.
 - **Bill updates are federal only, from Congress.gov** (Jeffrey): state
   bills cannot be tracked yet and no copy (settings, opt-in card, store
   text, privacy page) may promise state bill alerts. Daily pass after

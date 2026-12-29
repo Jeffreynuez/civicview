@@ -2168,8 +2168,10 @@ class Notification(Base):
     payload_json carries kind-specific context as a small JSON-encoded
     dict so the frontend can render the right copy + deep-link target
     without an extra round-trip. For kind='reply':
-        {comment_id, parent_comment_id, post_id, official_id,
-         replier_name, preview}
+        {comment_id, parent_comment_id, post_id (or poll_id),
+         official_id, replier_name, preview, relation?}
+    relation='conversation' (2026-12-28) marks a recipient who is in
+    the conversation but did not write the comment it hangs under.
     """
     __tablename__ = "notifications"
 

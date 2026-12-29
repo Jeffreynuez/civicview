@@ -13,7 +13,9 @@ Scope today:
   • Reply notifications — when someone replies to your top-level
     comment, you get a notification. Authored by the rep, candidate,
     or another citizen; recipient is whichever identity authored the
-    parent comment.
+    parent comment. Since 2026-12-28 everyone else who has already
+    replied under that comment gets one too, so the owner of the post
+    or poll hears about it when the commenter writes back.
 
 Scope extension (Task #105, 2026-06-10):
   • Tracked-official content notifications — when an official the
@@ -89,6 +91,24 @@ def _identity_reply_alerts_enabled(
         return True
 
 
+def _author_of(row) -> Optional[tuple]:
+    """(kind, id) of whoever wrote a comment. Exactly one identity
+    column is set per row (the XOR enforced at the route layer)."""
+    if row.citizen_id is not None:
+        return ("citizen", row.citizen_id)
+    if getattr(row, "author_rep_id", None) is not None:
+        return ("rep", row.author_rep_id)
+    if getattr(row, "author_candidate_id", None) is not None:
+        return ("candidate", row.author_candidate_id)
+    return None
+
+
+# payload["relation"] on a reply's bell row for someone who is in the
+# conversation but did not write the comment it hangs under. Absent
+# means "replied to your comment" (and is what every older row has).
+IN_CONVERSATION = "conversation"
+
+
 def emit_reply_notification(
     db: Session,
     *,
@@ -112,38 +132,71 @@ def emit_reply_notification(
     and poll_id; its payload carries poll_id instead of post_id. A
     citizen whose Replies setting is Off gets no bell row.
     """
-    # Identify the parent comment's author. Exactly one of these
-    # should be populated per the XOR enforced at the route layer.
-    recipient_kind: Optional[str] = None
-    recipient_id: Optional[int] = None
-    if parent.citizen_id is not None:
-        recipient_kind = "citizen"
-        recipient_id = parent.citizen_id
-    elif getattr(parent, "author_rep_id", None) is not None:
-        recipient_kind = "rep"
-        recipient_id = parent.author_rep_id
-    elif getattr(parent, "author_candidate_id", None) is not None:
-        recipient_kind = "candidate"
-        recipient_id = parent.author_candidate_id
+    return _reply_bell_row(
+        db, recipient=_author_of(parent), reply=reply, parent=parent,
+        replier_display_name=replier_display_name, official_id=official_id, poll_id=poll_id,
+    )
 
-    if recipient_kind is None or recipient_id is None:
+
+def emit_conversation_notifications(
+    db: Session,
+    *,
+    reply: PostComment,
+    parent: PostComment,
+    replier_display_name: str,
+    official_id: str,
+    poll_id: Optional[int] = None,
+) -> list:
+    """A bell row for everyone in the conversation under `parent`
+    except the person who just wrote `reply` (2026-12-28). Before this
+    only the parent comment's author was told, so when they wrote back
+    the owner of the post or poll never heard about it.
+
+    In the conversation means the author of the comment itself, or
+    anyone with a reply under it that is still up. An owner who has not
+    replied is not in it yet: a comment, or a second message under your
+    own comment, does not ring the owner's bell, so a busy page stays
+    quiet. Each recipient's own Replies setting still decides."""
+    author = _author_of(parent)
+    model = type(parent)
+    earlier = (
+        db.query(model.citizen_id, model.author_rep_id, model.author_candidate_id)
+        .filter(model.parent_comment_id == parent.id,
+                model.id != reply.id,
+                model.deleted_at.is_(None))
+        .distinct()
+        .all()
+    )
+    others = sorted({who for who in map(_author_of, earlier) if who and who != author})
+    context = {
+        "reply": reply, "parent": parent, "replier_display_name": replier_display_name,
+        "official_id": official_id, "poll_id": poll_id,
+    }
+    notes = [_reply_bell_row(db, recipient=author, **context)]
+    notes += [_reply_bell_row(db, recipient=who, relation=IN_CONVERSATION, **context) for who in others]
+    return [n for n in notes if n is not None]
+
+
+def _reply_bell_row(
+    db: Session,
+    *,
+    recipient: Optional[tuple],
+    reply: PostComment,
+    parent: PostComment,
+    replier_display_name: str,
+    official_id: str,
+    poll_id: Optional[int] = None,
+    relation: Optional[str] = None,
+) -> Optional[Notification]:
+    """One reply's bell row for one recipient, or None when there is
+    nobody to tell or their settings say no."""
+    if recipient is None:
         return None
-
     # Don't notify yourself — the rep replying to their own pinned
     # top-level comment shouldn't spam their own bell.
-    reply_kind: Optional[str] = None
-    reply_actor_id: Optional[int] = None
-    if reply.citizen_id is not None:
-        reply_kind = "citizen"
-        reply_actor_id = reply.citizen_id
-    elif getattr(reply, "author_rep_id", None) is not None:
-        reply_kind = "rep"
-        reply_actor_id = reply.author_rep_id
-    elif getattr(reply, "author_candidate_id", None) is not None:
-        reply_kind = "candidate"
-        reply_actor_id = reply.author_candidate_id
-    if reply_kind == recipient_kind and reply_actor_id == recipient_id:
+    if recipient == _author_of(reply):
         return None
+    recipient_kind, recipient_id = recipient
 
     # Identity opt-out (Task #23): reps/candidates can turn off reply
     # notifications entirely (reply_alerts=False) — a busy official can
@@ -169,6 +222,8 @@ def emit_reply_notification(
         payload["poll_id"] = poll_id
     else:
         payload["post_id"] = reply.post_id
+    if relation is not None:
+        payload["relation"] = relation
     n = Notification(
         recipient_kind=recipient_kind,
         recipient_id=recipient_id,
@@ -228,10 +283,15 @@ def push_reply(db: Session, notification_id: int, content_type: str) -> int:
         data["poll_id"] = p["poll_id"]
     elif p.get("post_id"):
         data["post_id"] = p["post_id"]
+    in_conversation = p.get("relation") == IN_CONVERSATION
     return push_to_citizens(
-        db, [n.recipient_id], title=f"{name} replied to your comment", body=p.get("preview") or "",
+        db, [n.recipient_id],
+        title=f"{name} replied in your conversation" if in_conversation else f"{name} replied to your comment",
+        body=p.get("preview") or "",
         data=data, channel="replies", official_name=name,
         notification_ids={n.recipient_id: n.id}, timing=False,
+        # The neutral line names nobody; None is the channel's own.
+        public_title="New reply in your conversation" if in_conversation else None,
     )
 
 
