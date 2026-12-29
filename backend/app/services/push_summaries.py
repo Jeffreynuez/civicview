@@ -160,6 +160,9 @@ _KIND_GROUP = {
     "bill_update": "bills",
     "poll_results": "polls",
     "reply": "replies",
+    "guest_request": "replies",
+    "guest_accepted": "replies",
+    "guest_invite": "replies",
     "page_change": "pages",
     "page_changes": "pages",
 }
@@ -167,13 +170,13 @@ _GROUP_PHRASE = {
     "officials": "officials you track",
     "bills": "bills you track",
     "polls": "polls you voted in",
-    "replies": "replies to your comments",
+    "replies": "your conversations",
     "pages": "pages you track",
 }
 _GROUP_TITLE = {
     "bills": "{n} updates on bills you track",
     "polls": "Results are in for {n} polls you voted in",
-    "replies": "{n} replies to your comments",
+    "replies": "{n} updates in your conversations",
     "pages": "{n} pages you track changed",
 }
 
@@ -213,6 +216,9 @@ _KIND_ROW = {
     "tracked_post": "officials",
     "tracked_event": "events",
     "reply": "replies",
+    "guest_request": "replies",
+    "guest_accepted": "replies",
+    "guest_invite": "replies",
     "bill_update": "bills",
     "poll_results": "poll_results",
     "page_change": "page_changes",

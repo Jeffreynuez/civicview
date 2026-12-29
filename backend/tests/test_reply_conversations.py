@@ -21,7 +21,8 @@ of the poll heard nothing, so the conversation stopped there.
   5. Three people in one conversation: one row each, none for the
      person who wrote the reply.
   6. An owner whose only reply was deleted is not in the conversation.
-  7. Who may reply has not changed: anyone else still gets 403.
+  7. Anyone outside the conversation still gets 403. (Guests:
+     test_guest_replies.py.)
 """
 import json
 import os
@@ -83,6 +84,10 @@ def main() -> int:
         db.commit()
 
         def say(url, headers, body, parent=None):
+            # Everyone has read their bell first: unread replies in one
+            # conversation share a row (test_guest_replies.py, part 9).
+            db.query(Notification).filter(Notification.read_at.is_(None)).update({"read_at": now})
+            db.commit()
             PUSHES.clear()
             r = c.post(url, json={"body": body, "parent_comment_id": parent}, headers=headers)
             return r

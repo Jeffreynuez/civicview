@@ -57,7 +57,8 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
-from app.services import page_lifecycle
+from app.services import conversations, page_lifecycle
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -774,24 +775,35 @@ def list_citizen_poll_comments(
     surfaces their per-identity reaction state (up_count, down_count,
     my_reaction, my_reactions) so the CommentsThread IdentityPicker
     can stamp ✓ Liked / ✓ Disliked correctly.
-    Soft-deleted rows are filtered out at the SQL layer.
+    Soft-deleted rows are filtered out at the SQL layer, except a
+    comment its author deleted while others had replied: it comes back
+    empty, marked deleted. The limit counts top-level comments, and each
+    one comes with its whole conversation (2026-12-28), as on posts.
     """
-    # Lightweight existence check so 404s differ from "no comments yet".
-    if not db.query(Poll.id).filter(
-        Poll.id == poll_id, Poll.author_kind == "citizen",
-    ).first():
+    poll = db.query(Poll).filter(Poll.id == poll_id, Poll.author_kind == "citizen").first()
+    if not poll:
         raise HTTPException(status_code=404, detail="Poll not found")
 
-    rows = (
+    tops = (
         db.query(PollComment)
-        .filter(PollComment.poll_id == poll_id, PollComment.deleted_at.is_(None))
-        .order_by(PollComment.created_at.desc())
+        .filter(PollComment.poll_id == poll_id, PollComment.parent_comment_id.is_(None),
+                or_(PollComment.deleted_at.is_(None), conversations.kept_for_replies(PollComment)))
+        .order_by(PollComment.created_at.desc(), PollComment.id.desc())
         .limit(200)
         .all()
     )
+    replies: list = []
+    if tops:
+        replies = (
+            db.query(PollComment)
+            .filter(PollComment.parent_comment_id.in_([c.id for c in tops]), PollComment.deleted_at.is_(None))
+            .order_by(PollComment.id)
+            .all()
+        )
+    rows = tops + replies
 
     # Batch-load per-comment reactions in one query keyed by the
-    # comment ids in this page (caps at 200 per the limit above).
+    # comment ids in this page.
     comment_ids = [c.id for c in rows]
     rxns_by_comment: dict = {}
     if comment_ids:
@@ -861,7 +873,10 @@ def list_citizen_poll_comments(
             ai_classified_at=c.ai_classified_at,
         )
 
-    return [_serialize(c) for c in rows]
+    return conversations.attach(
+        db, poll, tops, replies, [_serialize(c) for c in rows],
+        citizen=me_citizen, rep=me_rep, candidate=me_candidate,
+    )
 
 
 @router.post(
@@ -885,10 +900,10 @@ def create_citizen_poll_comment(
     page's owner can chime in on the pre-claim citizen-poll thread).
 
     Phase 3 reply threading: when payload.parent_comment_id is set,
-    enforces the two-party rule — only the poll's creator (the
-    original citizen author, or the page-owning rep/candidate on
-    archived citizen polls) and the parent top-level comment's
-    author may reply. Replies-to-replies are rejected (400).
+    only the people in that conversation may reply: the poll's creator,
+    the page-owning rep/candidate, the parent top-level comment's
+    author and the guests they brought in (services/conversations.py).
+    Replies-to-replies are rejected (400).
 
     Comments allowed on both active and archived polls — the
     archived 'Pre-claim discussion' surface stays read+write so
@@ -939,11 +954,9 @@ def create_citizen_poll_comment(
     require_verified(citizen, action="comment")
     _lifecycle_gate(db, poll.target_official_id, rep, candidate)
 
-    # Reply-path validation (Phase 3). The "post creator" for a
-    # citizen poll is the original citizen author; the page-owning
-    # rep OR candidate also counts as a creator-equivalent voice
-    # on their own page (parity with rep/candidate posts).
+    # Reply-path validation (Phase 3).
     parent_id = payload.parent_comment_id
+    guest = None
     if parent_id is not None:
         parent = db.get(PollComment, parent_id)
         if parent is None or parent.deleted_at is not None or parent.poll_id != poll.id:
@@ -956,35 +969,11 @@ def create_citizen_poll_comment(
                 status_code=400,
                 detail="Replies can only target top-level comments, not other replies.",
             )
-        # Two-party rule:
-        #   (a) the citizen author of the poll itself
-        #   (b) the page-owning rep OR candidate
-        #   (c) the parent top-level comment's original author
-        is_poll_creator = (
-            citizen is not None
-            and poll.author_citizen_id is not None
-            and citizen.id == poll.author_citizen_id
-        )
-        is_page_owner = (rep is not None) or (candidate is not None)
-        is_parent_author = (
-            (citizen is not None
-                and parent.citizen_id is not None
-                and parent.citizen_id == citizen.id)
-            or (rep is not None
-                and parent.author_rep_id is not None
-                and parent.author_rep_id == rep.id)
-            or (candidate is not None
-                and getattr(parent, "author_candidate_id", None) is not None
-                and parent.author_candidate_id == candidate.id)
-        )
-        if not (is_poll_creator or is_page_owner or is_parent_author):
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Only the poll's creator and the original commenter "
-                    "can reply in this thread."
-                ),
-            )
+        # Who may reply: the citizen who started the poll, the rep or
+        # candidate whose page it is on, the comment's author, and the
+        # guests they brought in. One rule for posts and polls.
+        guest = conversations.require_can_reply(
+            db, poll, parent, citizen=citizen, rep=rep, candidate=candidate)
 
     if rep is not None:
         display_name = rep.display_name
@@ -1007,6 +996,7 @@ def create_citizen_poll_comment(
         scope_county=citizen.county if citizen is not None else None,
     )
     db.add(comment)
+    conversations.note_guest_reply(guest)
     db.commit()
     db.refresh(comment)
     # AI classification fires after commit — same pattern as
@@ -1035,7 +1025,7 @@ def create_citizen_poll_comment(
             )
             for note in notes:
                 if note.recipient_kind == "citizen":
-                    bg_tasks.add_task(push_reply_bg, note.id, "poll_comment")
+                    bg_tasks.add_task(push_reply_bg, note.id, "poll_comment", comment.id)
         except Exception:
             # The reply has landed; the bell just won't ring this once.
             logger.exception("Failed to emit reply notification for poll comment %s", comment.id)

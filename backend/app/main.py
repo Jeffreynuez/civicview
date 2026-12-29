@@ -666,6 +666,9 @@ app.include_router(email_prefs_router.router, prefix="/api/email", tags=["Email"
 # The notification settings list (2026-10-17, services/alert_settings.py).
 from app.routers import alert_settings as alert_settings_router  # noqa: E402
 app.include_router(alert_settings_router.router, prefix="/api/alert-settings", tags=["Notifications"])
+# Guests in a conversation (2026-12-28, services/conversations.py).
+from app.routers import conversations as conversations_router  # noqa: E402
+app.include_router(conversations_router.router, prefix="/api/conversations", tags=["Conversations"])
 # The daily bill update pass, admin view (2026-10-17, services/bill_updates.py).
 from app.routers import bill_updates as bill_updates_router  # noqa: E402
 app.include_router(bill_updates_router.admin_router, prefix="/api/admin/bill-updates", tags=["Admin"])

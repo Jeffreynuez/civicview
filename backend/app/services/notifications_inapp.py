@@ -13,9 +13,13 @@ Scope today:
   • Reply notifications — when someone replies to your top-level
     comment, you get a notification. Authored by the rep, candidate,
     or another citizen; recipient is whichever identity authored the
-    parent comment. Since 2026-12-28 everyone else who has already
-    replied under that comment gets one too, so the owner of the post
-    or poll hears about it when the commenter writes back.
+    parent comment. Since 2026-12-28 everyone else in the conversation
+    under that comment gets one too (services/conversations.py
+    people_in), so the owner of the post or poll hears about it when the
+    commenter writes back. Unread replies in one conversation share one
+    row, and one phone notification that updates.
+  • Guest replies (2026-12-28): a request to join, a request accepted
+    and an invitation (emit_guest_*). Nobody is told about a no.
 
 Scope extension (Task #105, 2026-06-10):
   • Tracked-official content notifications — when an official the
@@ -48,12 +52,13 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from app.models.pages import Notification, PostComment, TrackedOfficial
+from app.services import conversations
 
 
 logger = logging.getLogger(__name__)
@@ -91,18 +96,6 @@ def _identity_reply_alerts_enabled(
         return True
 
 
-def _author_of(row) -> Optional[tuple]:
-    """(kind, id) of whoever wrote a comment. Exactly one identity
-    column is set per row (the XOR enforced at the route layer)."""
-    if row.citizen_id is not None:
-        return ("citizen", row.citizen_id)
-    if getattr(row, "author_rep_id", None) is not None:
-        return ("rep", row.author_rep_id)
-    if getattr(row, "author_candidate_id", None) is not None:
-        return ("candidate", row.author_candidate_id)
-    return None
-
-
 # payload["relation"] on a reply's bell row for someone who is in the
 # conversation but did not write the comment it hangs under. Absent
 # means "replied to your comment" (and is what every older row has).
@@ -133,7 +126,7 @@ def emit_reply_notification(
     citizen whose Replies setting is Off gets no bell row.
     """
     return _reply_bell_row(
-        db, recipient=_author_of(parent), reply=reply, parent=parent,
+        db, recipient=conversations.author_of(parent), reply=reply, parent=parent,
         replier_display_name=replier_display_name, official_id=official_id, poll_id=poll_id,
     )
 
@@ -152,12 +145,14 @@ def emit_conversation_notifications(
     only the parent comment's author was told, so when they wrote back
     the owner of the post or poll never heard about it.
 
-    In the conversation means the author of the comment itself, or
-    anyone with a reply under it that is still up. An owner who has not
-    replied is not in it yet: a comment, or a second message under your
-    own comment, does not ring the owner's bell, so a busy page stays
-    quiet. Each recipient's own Replies setting still decides."""
-    author = _author_of(parent)
+    In the conversation means the author of the comment itself, anyone
+    with a reply under it that is still up, and guests who joined, even
+    if they have not replied yet; not someone who left or was removed.
+    An owner who has not replied is not in it yet: a comment, or a
+    second message under your own comment, does not ring the owner's
+    bell, so a busy page stays quiet. Each recipient's own Replies
+    setting still decides."""
+    author = conversations.author_of(parent)
     model = type(parent)
     earlier = (
         db.query(model.citizen_id, model.author_rep_id, model.author_candidate_id)
@@ -167,7 +162,7 @@ def emit_conversation_notifications(
         .distinct()
         .all()
     )
-    others = sorted({who for who in map(_author_of, earlier) if who and who != author})
+    others = [who for who in conversations.people_in(db, parent, earlier) if who != author]
     context = {
         "reply": reply, "parent": parent, "replier_display_name": replier_display_name,
         "official_id": official_id, "poll_id": poll_id,
@@ -194,29 +189,20 @@ def _reply_bell_row(
         return None
     # Don't notify yourself — the rep replying to their own pinned
     # top-level comment shouldn't spam their own bell.
-    if recipient == _author_of(reply):
+    if recipient == conversations.author_of(reply):
         return None
-    recipient_kind, recipient_id = recipient
+    if not _wants_reply_bell(db, *recipient):
+        return None
 
-    # Identity opt-out (Task #23): reps/candidates can turn off reply
-    # notifications entirely (reply_alerts=False) — a busy official can
-    # get a lot of replies. Citizens have no such switch (reply_alerts
-    # absent → default ON for everyone). A missing/corrupt prefs blob
-    # counts as ON.
-    if recipient_kind in ("rep", "candidate"):
-        if not _identity_reply_alerts_enabled(db, recipient_kind, recipient_id):
-            return None
-    else:
-        from app.services import alert_settings
-        if not alert_settings.wanting(db, [recipient_id], "replies", alert_settings.BELL):
-            return None
-
+    key = conversations.conversation_key(parent)
     payload = {
         "comment_id": reply.id,
         "parent_comment_id": parent.id,
+        "conversation": key,
         "official_id": official_id,
         "replier_name": replier_display_name,
         "preview": _truncate(reply.body, 120),
+        "count": 1,
     }
     if poll_id is not None:
         payload["poll_id"] = poll_id
@@ -224,28 +210,247 @@ def _reply_bell_row(
         payload["post_id"] = reply.post_id
     if relation is not None:
         payload["relation"] = relation
-    n = Notification(
-        recipient_kind=recipient_kind,
-        recipient_id=recipient_id,
-        kind="reply",
-        payload_json=json.dumps(payload, ensure_ascii=False),
+    return _add_or_group(db, recipient, "reply", key, payload)
+
+
+def _wants_reply_bell(db: Session, recipient_kind: str, recipient_id: int) -> bool:
+    """Whether this person's own Replies setting lets a conversation
+    ring their bell. Reps and candidates can turn reply notifications
+    off entirely (reply_alerts=False, Task #23): a busy official can get
+    a lot of replies. A missing or corrupt prefs blob counts as on."""
+    if recipient_kind in ("rep", "candidate"):
+        return _identity_reply_alerts_enabled(db, recipient_kind, recipient_id)
+    from app.services import alert_settings
+    return bool(alert_settings.wanting(db, [recipient_id], "replies", alert_settings.BELL))
+
+
+def _unread_row(db: Session, recipient: tuple, kind: str, key: str) -> Optional[Notification]:
+    """This person's unread, uncleared bell row of this kind about this
+    conversation. Its payload carries the conversation's key."""
+    return (
+        db.query(Notification)
+        .filter(
+            Notification.recipient_kind == recipient[0],
+            Notification.recipient_id == recipient[1],
+            Notification.kind == kind,
+            Notification.read_at.is_(None),
+            Notification.cleared_at.is_(None),
+            Notification.payload_json.contains(f'"conversation": "{key}"', autoescape=True),
+        )
+        .order_by(Notification.id.desc())
+        .with_for_update()
+        .first()
     )
-    db.add(n)
+
+
+def _loads(n: Notification) -> dict:
+    try:
+        val = json.loads(n.payload_json or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return val if isinstance(val, dict) else {}
+
+
+def _add_or_group(db: Session, recipient: tuple, kind: str, key: str, payload: dict) -> Notification:
+    """One unread row per conversation and kind (2026-12-28): a new
+    event updates the row that is still unread, counts up and moves it
+    to the top, instead of adding another. Once it is read or cleared,
+    the next event starts a new row. Commits."""
+    n = _unread_row(db, recipient, kind, key)
+    if n is None:
+        n = Notification(recipient_kind=recipient[0], recipient_id=recipient[1], kind=kind)
+        db.add(n)
+    else:
+        before = _loads(n)
+        if "guest_ids" in payload:
+            ids = [i for i in before.get("guest_ids") or [] if i not in payload["guest_ids"]]
+            payload["guest_ids"] = ids + payload["guest_ids"]
+            payload["count"] = len(payload["guest_ids"])
+        else:
+            payload["count"] = int(before.get("count") or 1) + 1
+        n.created_at = datetime.utcnow()
+    n.payload_json = json.dumps(payload, ensure_ascii=False)
     db.commit()
     db.refresh(n)
     return n
 
 
+# ── Guests in a conversation (2026-12-28) ────────────────────────────
+# Rules: services/conversations.py. All three follow the Replies
+# setting, and like replies they push to citizens only.
+
+def _guest_payload(talk, name: str) -> dict:
+    p = {
+        "conversation": talk.key,
+        "parent_comment_id": talk.parent.id,
+        "official_id": talk.page_id or "",
+        "name": name,
+        # The comment the conversation is about, which is public.
+        "preview": _truncate(talk.parent.body, 120),
+    }
+    if talk.surface == conversations.POLL:
+        p["poll_id"] = talk.parent.poll_id
+    else:
+        p["post_id"] = talk.parent.post_id
+    return p
+
+
+def emit_guest_request(db: Session, talk, row, name: str) -> list:
+    """Tell both sides someone asked to join. Unread requests in one
+    conversation share one row per person told."""
+    notes = []
+    for who in talk.hosts():
+        if _wants_reply_bell(db, *who):
+            payload = {**_guest_payload(talk, name), "guest_ids": [row.id], "count": 1}
+            notes.append(_add_or_group(db, who, "guest_request", talk.key, payload))
+    return notes
+
+
+def settle_guest_request(db: Session, talk, guest_id: int, side: Optional[str] = None) -> None:
+    """A request was accepted or withdrawn, or one side said "Not now":
+    take it out of the unread rows about it (that side's only, when side
+    is given), and mark a row with nothing left to answer read."""
+    for who in talk.hosts(side):
+        n = _unread_row(db, who, "guest_request", talk.key)
+        if n is None:
+            continue
+        p = _loads(n)
+        left = [i for i in p.get("guest_ids") or [] if i != guest_id]
+        if left:
+            if p.get("guest_ids", [])[-1:] == [guest_id]:
+                p["name"] = _guest_name(db, left[-1]) or p.get("name")
+            p["guest_ids"], p["count"] = left, len(left)
+            n.payload_json = json.dumps(p, ensure_ascii=False)
+        else:
+            n.read_at = datetime.utcnow()
+    db.commit()
+
+
+def _guest_name(db: Session, guest_id: int) -> Optional[str]:
+    from app.models.pages import CitizenAccount, ConversationGuest
+
+    return (
+        db.query(CitizenAccount.display_name)
+        .join(ConversationGuest, ConversationGuest.citizen_id == CitizenAccount.id)
+        .filter(ConversationGuest.id == guest_id)
+        .scalar()
+    )
+
+
+def emit_guest_accepted(db: Session, talk, row, name: str) -> Optional[Notification]:
+    """Tell the person who asked that `name` said yes."""
+    if not _wants_reply_bell(db, "citizen", row.citizen_id):
+        return None
+    return _add_or_group(db, ("citizen", row.citizen_id), "guest_accepted", talk.key, _guest_payload(talk, name))
+
+
+def emit_guest_invite(db: Session, talk, row, name: str) -> Optional[Notification]:
+    """Tell someone `name` invited them. The bell row carries Join and
+    No thanks until it is answered, taken back (settle_guest_invite) or
+    past expires_at."""
+    if not _wants_reply_bell(db, "citizen", row.citizen_id):
+        return None
+    expires = row.status_at + timedelta(days=conversations.LAPSE_DAYS)
+    payload = {**_guest_payload(talk, name), "state": "open", "expires_at": expires.isoformat()}
+    return _add_or_group(db, ("citizen", row.citizen_id), "guest_invite", talk.key, payload)
+
+
+def settle_guest_invite(db: Session, talk, citizen_id: int, state: str) -> None:
+    """The invitation was answered or taken back: its bell rows, read or
+    not, stop offering Join. state: 'joined' | 'declined' | 'closed'."""
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.recipient_kind == "citizen",
+            Notification.recipient_id == citizen_id,
+            Notification.kind == "guest_invite",
+            Notification.payload_json.contains(f'"conversation": "{talk.key}"', autoescape=True),
+        )
+        .all()
+    )
+    for n in rows:
+        p = _loads(n)
+        if p.get("state") != "open":
+            continue
+        p["state"] = state
+        n.payload_json = json.dumps(p, ensure_ascii=False)
+        n.read_at = n.read_at or datetime.utcnow()
+    db.commit()
+
+
+def guest_push_text(kind: str, p: dict) -> Optional[tuple]:
+    """(title, neutral title) for a guest notice's push. The bell says
+    the same (frontend/lib/replyText.js)."""
+    name = p.get("name") or "Someone"
+    if kind == "guest_request":
+        n = int(p.get("count") or 1)
+        if n > 1:
+            return f"{n} people asked to join your conversation", "New requests to join your conversation"
+        return f"{name} asked to join your conversation", "New request to join your conversation"
+    if kind == "guest_accepted":
+        return f"You're in: {name} accepted your request", "Your request to join was accepted"
+    if kind == "guest_invite":
+        return f"{name} invited you to a conversation", "You're invited to a conversation"
+    return None
+
+
+def push_guest_note(db: Session, notification_id: int) -> int:
+    """The phone push for a guest notice's bell row. Citizens only, under
+    their Replies setting and quiet hours. A row that was already read or
+    settled is not pushed. Returns devices sent."""
+    from app.services import alert_settings
+    from app.services.push_service import push_to_citizens
+
+    n = db.get(Notification, notification_id)
+    if n is None or n.recipient_kind != "citizen" or n.read_at is not None:
+        return 0
+    p = _loads(n)
+    text = guest_push_text(n.kind, p)
+    if text is None or not alert_settings.wanting(db, [n.recipient_id], "replies", alert_settings.PUSH):
+        return 0
+    data = {"kind": n.kind, "official_id": p.get("official_id") or "",
+            "conversation": p.get("conversation") or ""}
+    for field in ("poll_id", "post_id"):
+        if p.get(field):
+            data[field] = p[field]
+    return push_to_citizens(
+        db, [n.recipient_id], title=text[0], body=p.get("preview") or "",
+        data=data, channel="replies", official_name=p.get("name"),
+        notification_ids={n.recipient_id: n.id}, timing=False,
+        tag=f"{n.kind}-{p.get('conversation')}", public_title=text[1],
+    )
+
+
+def push_guest_note_bg(notification_id: int) -> None:
+    """BackgroundTasks entrypoint for push_guest_note; owns its session
+    and swallows errors (the change itself is already saved)."""
+    from app.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        push_guest_note(db, notification_id)
+    except Exception:
+        db.rollback()
+        logger.exception("guest notice push failed (notification=%s)", notification_id)
+    finally:
+        db.close()
+
+
 _REPLY_CONTENT = {"post_comment", "poll_comment"}
 
 
-def push_reply(db: Session, notification_id: int, content_type: str) -> int:
+def push_reply(db: Session, notification_id: int, content_type: str, comment_id: Optional[int] = None) -> int:
     """The phone push for a reply's bell row (2026-10-17). Citizens only:
     reps and candidates get no reply pushes (Jeffrey, 2026-07-26). Runs
     as a background task after the moderation screen, so a reply the
     screen flags, or one already hidden or deleted, is not pushed (its
     bell row stays). Follows the Replies row's push setting and quiet
-    hours, not the daily or weekly summary setting. Returns devices sent."""
+    hours, not the daily or weekly summary setting. Returns devices sent.
+
+    comment_id is the reply this push is about: the bell row is shared by
+    the unread replies in one conversation, and a newer one may already
+    be on it. The push is tagged by conversation, so on the phone a newer
+    reply replaces the older notification instead of stacking."""
     from app.models.pages import ContentModerationVerdict, PollComment
     from app.services import alert_settings
     from app.services.push_service import push_to_citizens
@@ -255,11 +460,8 @@ def push_reply(db: Session, notification_id: int, content_type: str) -> int:
     n = db.get(Notification, notification_id)
     if n is None or n.recipient_kind != "citizen" or n.kind != "reply":
         return 0
-    try:
-        p = json.loads(n.payload_json or "{}")
-    except (ValueError, TypeError):
-        return 0
-    comment_id = p.get("comment_id")
+    p = _loads(n)
+    comment_id = comment_id or p.get("comment_id")
     model = PostComment if content_type == "post_comment" else PollComment
     comment = db.get(model, comment_id) if comment_id else None
     if comment is None or getattr(comment, "deleted_at", None) is not None or getattr(comment, "hide_reason", None):
@@ -277,32 +479,42 @@ def push_reply(db: Session, notification_id: int, content_type: str) -> int:
         return 0
     if not alert_settings.wanting(db, [n.recipient_id], "replies", alert_settings.PUSH):
         return 0
-    name = p.get("replier_name") or "Someone"
+    name = comment.citizen_display_name or "Someone"
+    words = _truncate(comment.body, 120)
+    key = p.get("conversation")
     data = {"kind": "reply", "official_id": p.get("official_id") or ""}
+    if key:
+        data["conversation"] = key
     if p.get("poll_id"):
         data["poll_id"] = p["poll_id"]
     elif p.get("post_id"):
         data["post_id"] = p["post_id"]
     in_conversation = p.get("relation") == IN_CONVERSATION
+    count = int(p.get("count") or 1)
+    if count > 1:
+        title, public = f"{count} new replies in your conversation", "New replies in your conversation"
+        words = f"{name}: {words}"
+    elif in_conversation:
+        title, public = f"{name} replied in your conversation", "New reply in your conversation"
+    else:
+        # The neutral line names nobody; None is the channel's own.
+        title, public = f"{name} replied to your comment", None
     return push_to_citizens(
-        db, [n.recipient_id],
-        title=f"{name} replied in your conversation" if in_conversation else f"{name} replied to your comment",
-        body=p.get("preview") or "",
+        db, [n.recipient_id], title=title, body=words,
         data=data, channel="replies", official_name=name,
         notification_ids={n.recipient_id: n.id}, timing=False,
-        # The neutral line names nobody; None is the channel's own.
-        public_title="New reply in your conversation" if in_conversation else None,
+        tag=f"reply-{key}" if key else None, public_title=public,
     )
 
 
-def push_reply_bg(notification_id: int, content_type: str) -> None:
+def push_reply_bg(notification_id: int, content_type: str, comment_id: Optional[int] = None) -> None:
     """BackgroundTasks entrypoint for push_reply; owns its session and
     swallows errors (the reply has already landed)."""
     from app.db import SessionLocal
 
     db = SessionLocal()
     try:
-        push_reply(db, notification_id, content_type)
+        push_reply(db, notification_id, content_type, comment_id)
     except Exception:
         db.rollback()
         logger.exception("reply push failed (notification=%s)", notification_id)

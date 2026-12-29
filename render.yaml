@@ -183,6 +183,12 @@ services:
       # codes, then set it back.
       - key: ADMIN_2FA_REQUIRED
         sync: false
+      # Guests in conversations (services/conversations.py). Unset means
+      # ON. Set it to false to hide the feature: nobody can ask, invite,
+      # join or reply as a guest. Nothing is deleted, and setting it back
+      # brings everyone back in.
+      - key: GUEST_REPLIES_ENABLED
+        sync: false
       - key: DIGEST_ENABLED
         sync: false
       - key: IDME_ENABLED

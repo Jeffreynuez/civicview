@@ -66,7 +66,7 @@ CHANNELS = {
                   "group": "{n} updates from officials you track"},
     "events": {"public": "New event from an official you track",
                "group": "{n} events from officials you track"},
-    "replies": {"public": "New reply to your comment", "group": "{n} replies to your comments"},
+    "replies": {"public": "New reply to your comment", "group": "{n} updates in your conversations"},
     "bills": {"public": "Update on a bill you track", "group": "{n} updates on bills you track"},
     "poll_results": {"public": "Results are in for a poll you voted in",
                      "group": "{n} polls you voted in have results"},
