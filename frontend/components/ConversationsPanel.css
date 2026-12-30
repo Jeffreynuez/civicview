@@ -1,0 +1,33 @@
+/* The Conversations page (2026-12-29). Colors come from the app's own
+   tokens; the answer buttons are polls/ConversationGuests.css. */
+.convos { font-size: 13px; line-height: 1.45; color: var(--cl-text); }
+.convos-group + .convos-group, .convos-more + .convos-group { margin-top: 22px; }
+.convos-group__title { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--cl-text); }
+.convos-card {
+  padding: 12px; margin-bottom: 8px;
+  background: var(--cl-card, #fff);
+  border: 1px solid var(--cl-border); border-radius: 12px;
+}
+.convos-card__main { display: block; color: inherit; text-decoration: none; }
+.convos-card__main > span { display: block; overflow-wrap: anywhere; }
+.convos-card__main:hover .convos-card__about { color: var(--cl-accent); text-decoration: underline; text-underline-offset: 2px; }
+.convos-card__main:focus-visible { outline: 2px solid var(--cl-accent); outline-offset: 4px; border-radius: 6px; }
+.convos-card__main > .convos-card__top {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  margin-bottom: 6px; font-size: 12px; color: var(--cl-text-light);
+}
+.convos-card__about { min-width: 0; overflow-wrap: anywhere; }
+.convos-card__when { flex-shrink: 0; font-size: 11.5px; }
+.convos-card__last {
+  margin-top: 6px; padding-left: 10px;
+  border-left: 2px solid var(--cl-success-border);
+}
+.convos-card__count { font-size: 12px; color: var(--cl-text-light); }
+.convos-card .convo-who { margin-top: 8px; }
+.convos-more { display: block; margin: 4px 0 0; }
+.convos-note {
+  padding: 12px 14px;
+  border: 1px dashed var(--cl-border-strong, var(--cl-border)); border-radius: 12px;
+  font-size: 13px; line-height: 1.45; color: var(--cl-text-light);
+}
+.convos > .convos-note { margin-bottom: 10px; }

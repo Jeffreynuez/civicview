@@ -58,12 +58,12 @@ settings, Notifications (`components/NotificationSettings.js`):
 | Poll results | Bell and push, Bell only, Off | Bell and push |
 | Election reminders | Bell, push and email; Bell and push; Bell and email; Bell only; Off | Bell and push |
 | Changes to pages you track | Bell, push and email; Bell and push; Bell and email; Bell only | Bell, push and email |
-| Conversation invitations | On, Off | On |
+| Conversation invitations | Anyone, Where I commented, Off | Anyone |
 | Weekly email digest | Off, Saturday mornings | Off |
 
-Conversation invitations (`citizen_accounts.guest_invites_off_at`, set
-through the same `PATCH` as `guest_invites`) only decides whether the
-person can be invited. Where an invitation arrives follows Replies to
+Conversation invitations (`citizen_accounts.guest_invites_off_at` and
+`guest_invites_from`, set through the same `PATCH` as `guest_invites`)
+only decides who can invite the person. Where an invitation arrives follows Replies to
 your comments. The row is left out while `GUEST_REPLIES_ENABLED` is false.
 
 Then Quiet hours, Push alerts (timing) and, in the app, Notification

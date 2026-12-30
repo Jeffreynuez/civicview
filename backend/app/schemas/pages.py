@@ -412,6 +412,17 @@ class ConversationPerson(BaseModel):
     id: int  # the guest row, for accept / not now / cancel / remove
     citizen_id: int
     name: Optional[str] = None
+    # On a request: their newest comment on the same post or poll, which
+    # is already public there. None when they have not commented on it.
+    comment: Optional[str] = None
+
+
+class ConversationMember(BaseModel):
+    """Someone in a conversation, for any reader."""
+    kind: str = "citizen"  # 'citizen' | 'rep' | 'candidate'
+    citizen_id: Optional[int] = None
+    name: Optional[str] = None
+    guest: bool = False
 
 
 class ConversationHosting(BaseModel):
@@ -433,6 +444,9 @@ class ConversationRead(BaseModel):
     can_reply_as: List[str] = Field(default_factory=list)
     open: bool = False  # new guests can come in
     talking: List[str] = Field(default_factory=list)
+    # Everyone in it, guests who have not replied yet included. Empty
+    # until it has started.
+    people: List[ConversationMember] = Field(default_factory=list)
     seats_per_side: int = 3
     # Whether to offer "Ask to join": yes | sign_in | full | used |
     # busy | citizens_only, or None when there is nothing to offer.
@@ -441,6 +455,32 @@ class ConversationRead(BaseModel):
     my_how: Optional[str] = None
     my_by: Optional[str] = None
     hosting: List[ConversationHosting] = Field(default_factory=list)
+
+
+class MyConversation(BaseModel):
+    """One conversation on the Conversations page (2026-12-29)."""
+    surface: str  # 'post' | 'poll'
+    comment_id: int
+    official_id: Optional[str] = None
+    post_id: Optional[int] = None
+    poll_id: Optional[int] = None
+    about: str = ""  # the post or poll it is on
+    comment_name: str = ""
+    comment: str = ""
+    reply_count: int = 0
+    last_name: Optional[str] = None
+    last_words: Optional[str] = None
+    last_at: Optional[datetime] = None
+    conversation: ConversationRead
+
+
+class MyConversations(BaseModel):
+    invitations: List[MyConversation] = Field(default_factory=list)
+    requests: List[MyConversation] = Field(default_factory=list)
+    asked: List[MyConversation] = Field(default_factory=list)
+    conversations: List[MyConversation] = Field(default_factory=list)
+    next_offset: Optional[int] = None  # None on the last page
+    waiting: int = 0  # invitations and requests this person can answer
 
 
 class CommentRead(BaseModel):

@@ -25,6 +25,7 @@ import TrackedManager from './TrackedManager';
 import BillReactions from './bills/BillReactions';
 import { useViewerGeo } from './bills/BillScope';
 import ActivityArchive from './ActivityArchive';
+import ConversationsPanel, { useMyConversations } from './ConversationsPanel';
 import { fetchMyCitizenPolls, closeCitizenPoll, fetchSaved, fetchPollsFeed, fetchPostsFeed, fetchPagePosts, saveStartPage, fetchDigestPreview, saveContactEmail, dismissContactEmailPrompt, fetchCitizenDashboard } from '../lib/pagesApi';
 import { notificationLink, openDeepLink, pollDeepLink, postDeepLink } from '../lib/deepLinks';
 import { conversationNotice } from '../lib/replyText';
@@ -49,8 +50,9 @@ import { asUtc, serverDate } from '@/lib/serverTime';
  * Layout (2026-10-26 redesign; Jeffrey asked for the same treatment as
  * the admin page, as the dashboard "needs a UI overhaul"):
  *   - pinned at the top: the compact navbar, then one slim bar with Back
- *     and four underlined tabs (Overview, Following, Activity, Settings)
- *     that stays on one row on a phone;
+ *     and underlined tabs (Overview, Following, Conversations with how
+ *     many are waiting for an answer (2026-12-29), Activity, Settings)
+ *     that stay on one row on a phone and scroll sideways;
  *   - a compact greeting: avatar, greeting, district and the Verified or
  *     Demo badge; on the Overview also one line of counts (following,
  *     and this month's comments and poll votes) and the quick links;
@@ -92,12 +94,13 @@ import { asUtc, serverDate } from '@/lib/serverTime';
  *                    pollingPlace, ballot, viewActivity, ... }
  *                  Each entry is an optional handler from the parent.
  *   onClose        () => void, optional. Shows Back in the tab bar.
- *   initialView    'overview' | 'tracked' | 'activity' | 'settings'
+ *   initialView    'overview' | 'tracked' | 'conversations' | 'activity' | 'settings'
  *   navbarProps    passed to the embedded compact Navbar.
  */
 const DASHBOARD_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'tracked', label: 'Following' },
+  { id: 'conversations', label: 'Conversations' },
   { id: 'activity', label: 'Activity' },
   { id: 'settings', label: 'Settings' },
 ];
@@ -149,6 +152,14 @@ export default function ConstituentDashboard({
     });
     return () => { cancelled = true; };
   }, [view, citizenKey]);
+  // Conversations (2026-12-29): loaded with the dashboard, for the count
+  // on the tab, and again when the tab is opened.
+  const talks = useMyConversations('citizen');
+  const { load: loadTalks } = talks;
+  const talksOpen = view === 'conversations';
+  useEffect(() => { if (citizenKey) loadTalks(); }, [citizenKey, talksOpen, loadTalks]);
+  const waiting = talks.data?.waiting || 0;
+
   const upcomingItems = useMemo(
     () => (upcoming !== null ? upcoming : dash ? (dash.upcoming || []).map(upcomingItemFromApi) : null),
     [upcoming, dash],
@@ -176,8 +187,10 @@ export default function ConstituentDashboard({
   // Switching tabs from the pinned bar after scrolling down brings the
   // new tab's top into view instead of leaving you partway down it.
   const panelRef = useRef(null);
+  const tabRefs = useRef({});
   const firstView = useRef(true);
   useEffect(() => {
+    tabRefs.current[view]?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     if (firstView.current) { firstView.current = false; return; }
     const el = panelRef.current;
     if (!el) return;
@@ -185,7 +198,6 @@ export default function ConstituentDashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  const tabRefs = useRef({});
   // Arrow keys, Home and End move between the tabs (selection follows
   // focus), counted from the tab that has focus.
   const onTabKey = (e) => {
@@ -241,11 +253,15 @@ export default function ConstituentDashboard({
                     id={`cvd-tab-${t.id}`}
                     aria-selected={on}
                     aria-controls="cvd-panel"
+                    aria-label={t.id === 'conversations' && waiting > 0 ? `${t.label}, ${waiting} waiting for you` : undefined}
                     tabIndex={on ? 0 : -1}
                     className={`cvd-tab${on ? ' is-active' : ''}`}
                     onClick={() => setView(t.id)}
                   >
                     {t.label}
+                    {t.id === 'conversations' && waiting > 0 && (
+                      <span className="cvd-tab__count">{waiting}</span>
+                    )}
                   </button>
                 );
               })}
@@ -296,6 +312,17 @@ export default function ConstituentDashboard({
                 note="Everything you follow. Star one in each group to feature it on your Overview."
               />
               <TrackedManager variant="page" onMemberPick={onNavigate.openOfficial} />
+            </section>
+          )}
+
+          {view === 'conversations' && (
+            <section style={{ maxWidth: 720 }} aria-labelledby="cvd-conversations-title">
+              <SectionHeader
+                id="cvd-conversations-title"
+                title="Conversations"
+                note="Invitations, requests to join, and the conversations you're in. Everyone can read them."
+              />
+              <ConversationsPanel talks={talks} onOpen={onClose} />
             </section>
           )}
 
@@ -1237,7 +1264,7 @@ function NotificationsSection() {
 // ─────────────────────────────────────────────────────────────────
 
 // One heading style for every section of the dashboard (2026-10-26):
-// the Overview sections, the Following and Activity tabs and the
+// the Overview sections, the Following, Conversations and Activity tabs and the
 // Settings groups. `meta` is a short muted note beside the title,
 // `note` a sentence under it, `action` one link on the right.
 function SectionHeader({ id, title, meta, note, action }) {

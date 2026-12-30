@@ -19,8 +19,7 @@ every comment (describe()). The rule used to be written in three places,
 and that is how the citizen who started a poll ended up unable to reply.
 
 Guests (approved by Jeffrey, 2026-12-28). Either side can bring in other
-citizens, by inviting someone who commented on the same post or poll, or
-by accepting a request to join:
+citizens, by inviting them or by accepting a request to join:
 
   - SEATS_PER_SIDE seats each. An invitation holds its seat until it is
     answered, taken back or LAPSE_DAYS old.
@@ -33,6 +32,12 @@ by accepting a request to join:
     wrote stays. A seat is free again only if its guest never replied.
   - One request per person per conversation; one invitation per person
     from each side; at most MAX_WAITING requests waiting.
+  - Who can be invited (Jeffrey, 2026-12-29): anyone who commented on the
+    same post or poll, listed; and by name search, anyone who has posted
+    something public anywhere on CivicView. Someone who never posted is
+    never found, because nobody can tell they have an account; the app
+    offers a link to send them instead. Each citizen chooses: anyone,
+    only where they commented, or no invitations.
   - Always public to read. Every reply by a guest says how they got in.
   - No messages: a request or an invitation is only that.
   - Officials and candidates are never guests under their title.
@@ -51,7 +56,7 @@ from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists
+from sqlalchemy import and_, case, exists, func, not_, or_
 from sqlalchemy.orm import aliased
 
 from app.models.pages import (
@@ -65,12 +70,24 @@ from app.models.pages import (
     RepAccount,
 )
 from app.schemas.pages import ConversationRead, GuestLabel
-from app.services import page_lifecycle
+from app.services import display_names, page_lifecycle
 
 SEATS_PER_SIDE = 3
 LAPSE_DAYS = 14
 MAX_WAITING = 10
 INVITE_LIST_MAX = 50
+SEARCH_MIN_LETTERS = 2
+SEARCH_MAX = 8
+
+# Who may invite a citizen (their "Conversation invitations" setting).
+ANYONE, COMMENTED, OFF = "anyone", "commented", "off"
+INVITE_CHOICES = (ANYONE, COMMENTED, OFF)
+
+
+def invites_from(citizen) -> str:
+    if citizen.guest_invites_off_at is not None:
+        return OFF
+    return COMMENTED if citizen.guest_invites_from == COMMENTED else ANYONE
 
 OWNER, COMMENTER = "owner", "commenter"
 SIDES = (OWNER, COMMENTER)
@@ -285,6 +302,58 @@ def _usable_citizens(db, ids: Iterable[int]) -> set:
     return out
 
 
+def _holds(model, parent):
+    """SQL: a comment on the same post or poll as `parent`."""
+    if model is PostComment:
+        return model.post_id == parent.post_id
+    return model.poll_id == parent.poll_id
+
+
+def _newest_comments(db, parent, citizen_ids: Iterable[int]) -> dict:
+    """{citizen id: the words of their newest live comment} on the post
+    or poll that holds `parent`."""
+    ids = sorted(set(citizen_ids))
+    model = type(parent)
+    out: dict = {}
+    for start in range(0, len(ids), 900):
+        newest = (
+            db.query(func.max(model.id))
+            .filter(_holds(model, parent), model.citizen_id.in_(ids[start:start + 900]), model.deleted_at.is_(None))
+            .group_by(model.citizen_id)
+        )
+        out.update({cid: body for cid, body in db.query(model.citizen_id, model.body).filter(model.id.in_(newest))})
+    return out
+
+
+def has_public_posts():
+    """SQL on CitizenAccount: they have a comment, a reply or a poll
+    anyone can read right now, so their name is already public."""
+    parent_post, parent_poll = aliased(PostComment), aliased(PollComment)
+    return or_(
+        exists().where(
+            PostComment.citizen_id == CitizenAccount.id, PostComment.deleted_at.is_(None),
+            exists().where(Post.id == PostComment.post_id, Post.deleted_at.is_(None)),
+            or_(PostComment.parent_comment_id.is_(None),
+                exists().where(parent_post.id == PostComment.parent_comment_id,
+                               or_(parent_post.deleted_at.is_(None), parent_post.hide_reason.is_(None)))),
+        ),
+        exists().where(
+            PollComment.citizen_id == CitizenAccount.id, PollComment.deleted_at.is_(None),
+            exists().where(Poll.id == PollComment.poll_id, _poll_is_public()),
+            or_(PollComment.parent_comment_id.is_(None),
+                exists().where(parent_poll.id == PollComment.parent_comment_id,
+                               or_(parent_poll.deleted_at.is_(None), parent_poll.hide_reason.is_(None)))),
+        ),
+        exists().where(Poll.author_citizen_id == CitizenAccount.id, _poll_is_public()),
+    )
+
+
+def _poll_is_public():
+    # The same test as citizen_polls_service: open, or closed only
+    # because the page was claimed.
+    return or_(Poll.archived_at.is_(None), Poll.archived_reason == "rep_claimed")
+
+
 def _guests_by_parent(db, surface: str, parent_ids: list) -> dict:
     column = SURFACES[surface][1]
     out: dict = {pid: [] for pid in parent_ids}
@@ -298,23 +367,31 @@ def _guests_by_parent(db, surface: str, parent_ids: list) -> dict:
 
 def describe(db, container, parents: list, replies_by_parent: dict, *,
              citizen=None, rep=None, candidate=None) -> tuple:
-    """For the comments of one post or poll, what this viewer can do in
-    each conversation, and how each guest got in. Returns
+    """describe_all for the comments of one post or poll."""
+    return describe_all(db, [(container, p) for p in parents], replies_by_parent,
+                        citizen=citizen, rep=rep, candidate=candidate)
+
+
+def describe_all(db, talks: list, replies_by_parent: dict, *,
+                 citizen=None, rep=None, candidate=None) -> tuple:
+    """What this viewer can do in each conversation, who is in it, and
+    how each guest got in. talks: (post or poll, comment) pairs, all on
+    posts or all on polls. Returns
       ({comment id: conversation dict}, {(comment id, citizen id): label})
-    A side sees its own requests, invitations and seat count and never
-    the other side's; everyone else sees none of them."""
-    if not parents:
+    Everyone sees who is in a conversation (2026-12-29). A side sees its
+    own requests, invitations and seat count and never the other side's;
+    everyone else sees none of them."""
+    if not talks:
         return {}, {}
+    asking: dict = {}  # the requests shown, for the asker's own comment
     now = datetime.utcnow()
-    surface = surface_of(parents[0])
-    guests = _guests_by_parent(db, surface, [p.id for p in parents])
+    surface = surface_of(talks[0][1])
+    guests = _guests_by_parent(db, surface, [p.id for _c, p in talks])
     everyone = [g for rows in guests.values() for g in rows]
     names = _names(db, {ref for g in everyone for ref in (
         ("citizen", g.citizen_id), (g.let_in_by_kind, g.let_in_by_id), (g.invited_by_kind, g.invited_by_id))})
-    usable = _usable_citizens(db, {g.citizen_id for g in everyone if g.status == ASKED})
+    usable = _usable_citizens(db, {g.citizen_id for g in everyone if g.status in (ASKED, IN)})
 
-    page_id = page_id_of(container)
-    page_open = page_lifecycle.page_engagement_refusal(db, page_id) is None
     identities = []
     for kind, account in (("citizen", citizen), ("rep", rep), ("candidate", candidate)):
         if account is None:
@@ -323,9 +400,10 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
         identities.append((kind, account, not ended))
 
     conversations, labels = {}, {}
-    for parent in parents:
+    for container, parent in talks:
         rows = guests[parent.id]
         replies = replies_by_parent.get(parent.id, [])
+        page_open = page_lifecycle.page_engagement_refusal(db, page_id_of(container)) is None
         is_open = page_open and closed_reason(db, container, parent, replies) is None
         for g in rows:
             if g.joined_at is not None:
@@ -350,15 +428,17 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
             inside = [g for g in rows if g.status == IN and g.side == side]
             if not is_open and not inside:
                 continue
+            requests = [
+                {"id": g.id, "citizen_id": g.citizen_id, "name": names.get(("citizen", g.citizen_id)), "comment": None}
+                for g in _requests_waiting(rows, now)
+                if is_open and not _passed(g, side) and g.citizen_id in usable
+            ]
+            asking.setdefault((parent.post_id if surface == POST else parent.poll_id), (parent, []))[1].extend(requests)
             hosting.append({
                 "as_identity": kind,
                 "side": side,
                 "seats_used": seats_used(rows, side, now),
-                "requests": [
-                    {"id": g.id, "citizen_id": g.citizen_id, "name": names.get(("citizen", g.citizen_id))}
-                    for g in _requests_waiting(rows, now)
-                    if is_open and not _passed(g, side) and g.citizen_id in usable
-                ],
+                "requests": requests,
                 "guests": [
                     {"id": g.id, "citizen_id": g.citizen_id, "name": names.get(("citizen", g.citizen_id))}
                     for g in inside
@@ -402,6 +482,7 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
             "can_reply_as": can_reply_as,
             "open": is_open,
             "talking": talking,
+            "people": _who_is_in(container, parent, replies, rows, names, usable),
             "seats_per_side": SEATS_PER_SIDE,
             "ask": ask,
             "my_state": my_state,
@@ -409,7 +490,161 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
             "my_by": my_by,
             "hosting": hosting,
         }
+    for parent, requests in asking.values():
+        words = _newest_comments(db, parent, {q["citizen_id"] for q in requests}) if requests else {}
+        for q in requests:
+            q["comment"] = words.get(q["citizen_id"])
     return conversations, labels
+
+
+def _who_is_in(container, parent, replies, rows, names: dict, usable: set) -> list:
+    """Everyone in a conversation that has started, for anyone to see:
+    the two sides (whoever on them has spoken), then the guests in the
+    order they joined, whether or not they have replied yet. People are
+    told this before they join. Someone who left, was removed or is
+    suspended is not listed; what they wrote keeps its label."""
+    if parent.deleted_at is not None:
+        return []
+    voices = _owner_voices(container, parent, replies)
+    guests = sorted((g for g in rows if g.status == IN and g.citizen_id in usable), key=lambda g: (g.joined_at, g.id)) \
+        if guests_enabled() else []
+    if not voices and not guests:
+        return []
+    out, seen = [], set()
+    for row in [parent] + voices:
+        who = author_of(row)
+        if who and who not in seen:
+            seen.add(who)
+            out.append({"kind": who[0], "citizen_id": who[1] if who[0] == "citizen" else None,
+                        "name": row.citizen_display_name, "guest": False})
+    for g in guests:
+        out.append({"kind": "citizen", "citizen_id": g.citizen_id,
+                    "name": names.get(("citizen", g.citizen_id)), "guest": True})
+    return out
+
+
+# ── One person's conversations ───────────────────────────────────────
+
+MINE_PAGE = 20
+MINE_MAX = 400  # per surface: the newest ones, more than anyone scrolls to
+
+
+def _words(text: Optional[str], n: int = 140) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def conversations_of(db, kind: str, account, *, offset: int = 0, limit: int = MINE_PAGE) -> dict:
+    """The Conversations page (2026-12-29) for one signed-in account:
+      invitations    waiting for this citizen's answer
+      requests       conversations this account is a side of, with people
+                     waiting to join
+      asked          this citizen's own requests, still waiting
+      conversations  the ones it is in, newest reply first
+    The first three are whole; conversations comes a page at a time. All
+    of it is worked out by describe_all, so this page can never offer
+    something the conversation itself would not."""
+    page_id = None if kind == "citizen" else (account.official_id if kind == "rep" else account.candidate_id)
+    since = datetime.utcnow() - timedelta(days=LAPSE_DAYS)
+    on = guests_enabled()
+    waiting: dict = {}  # surface -> comment ids: invited, asked, or with requests for this side
+    recent: list = []  # (last reply at, surface, comment id)
+    for surface, (model, column) in SURFACES.items():
+        author = {"citizen": model.citizen_id, "rep": model.author_rep_id, "candidate": model.author_candidate_id}[kind]
+        box = Post if surface == POST else Poll
+        in_box = (model.post_id == Post.id) if surface == POST else (model.poll_id == Poll.id)
+        visible = Post.deleted_at.is_(None) if surface == POST else _poll_is_public()
+        mine = author == account.id
+
+        reply = aliased(model)
+        by_me = {"citizen": reply.citizen_id, "rep": reply.author_rep_id,
+                 "candidate": reply.author_candidate_id}[kind] == account.id
+        i_replied = func.max(case((by_me, 1), else_=0)) == 1
+        others_replied = func.max(case((by_me, 0), else_=1)) == 1
+        q = (
+            db.query(model.id, func.max(reply.created_at))
+            .join(box, in_box)
+            .join(reply, and_(reply.parent_comment_id == model.id, reply.deleted_at.is_(None)))
+            .filter(visible, model.deleted_at.is_(None), model.parent_comment_id.is_(None))
+        )
+        in_it = or_(and_(func.max(case((mine, 1), else_=0)) == 1, others_replied),
+                    and_(func.max(case((mine, 1), else_=0)) == 0, i_replied))
+        if kind == "citizen":
+            place = aliased(ConversationGuest)
+            q = q.outerjoin(place, and_(getattr(place, column.key) == model.id, place.citizen_id == account.id))
+            guest_now = func.max(case((place.status == IN, 1), else_=0)) == 1
+            guest_before = func.max(case((and_(place.joined_at.isnot(None), place.status != IN), 1), else_=0)) == 1
+            in_it = or_(guest_now, and_(in_it, not_(guest_before)))
+        rows = q.group_by(model.id).having(in_it).order_by(func.max(reply.created_at).desc()).limit(MINE_MAX)
+        recent += [(at, surface, cid) for cid, at in rows]
+
+        ids: set = set()
+        if on:
+            alive = ConversationGuest.status_at > since
+            if kind == "citizen":
+                ids |= {i for (i,) in db.query(column).filter(
+                    column.isnot(None), ConversationGuest.citizen_id == account.id, alive,
+                    ConversationGuest.status.in_((ASKED, INVITED)))}
+            sides = [mine]
+            if surface == POST:
+                sides += [Post.official_id == page_id] if page_id else []
+            else:
+                sides += [Poll.target_official_id == page_id] if page_id else [Poll.author_citizen_id == account.id]
+            ids |= {i for (i,) in (
+                db.query(column).join(model, model.id == column).join(box, in_box)
+                .filter(ConversationGuest.status == ASKED, alive, or_(*sides))
+                .distinct().limit(MINE_MAX)
+            )}
+        waiting[surface] = ids
+
+    recent.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
+    page = recent[offset:offset + limit]
+    items: dict = {}
+    for surface, (model, _column) in SURFACES.items():
+        ids = waiting[surface] | {cid for _at, at_surface, cid in page if at_surface == surface}
+        if not ids:
+            continue
+        parents = db.query(model).filter(model.id.in_(ids), model.deleted_at.is_(None)).all()
+        box = Post if surface == POST else Poll
+        box_id = (lambda p: p.post_id) if surface == POST else (lambda p: p.poll_id)
+        visible = Post.deleted_at.is_(None) if surface == POST else _poll_is_public()
+        boxes = {b.id: b for b in db.query(box).filter(box.id.in_({box_id(p) for p in parents}), visible)}
+        talks = [(boxes[box_id(p)], p) for p in parents if box_id(p) in boxes]
+        replies: dict = {}
+        for r in db.query(model).filter(model.parent_comment_id.in_(ids), model.deleted_at.is_(None)).order_by(model.id):
+            replies.setdefault(r.parent_comment_id, []).append(r)
+        info, _labels = describe_all(db, talks, replies, **{kind: account})
+        for container, p in talks:
+            said = replies.get(p.id, [])
+            last = said[-1] if said else None
+            items[(surface, p.id)] = {
+                "surface": surface,
+                "comment_id": p.id,
+                "official_id": page_id_of(container),
+                "post_id": p.post_id if surface == POST else None,
+                "poll_id": p.poll_id if surface == POLL else None,
+                "about": _words(container.body if surface == POST else container.question, 90),
+                "comment_name": p.citizen_display_name,
+                "comment": _words(p.body),
+                "reply_count": len(said),
+                "last_name": last.citizen_display_name if last else None,
+                "last_words": _words(last.body) if last else None,
+                "last_at": last.created_at if last else None,
+                "conversation": info[p.id],
+            }
+
+    newest_first = sorted(items.values(), key=lambda i: (i["last_at"] or since, i["comment_id"]), reverse=True)
+    requests = [i for i in newest_first if any(h["requests"] for h in i["conversation"]["hosting"])]
+    invitations = [i for i in newest_first if i["conversation"]["my_state"] == INVITED]
+    return {
+        "invitations": invitations,
+        "requests": requests,
+        "asked": [i for i in newest_first if i["conversation"]["my_state"] == ASKED],
+        "conversations": [items[key] for key in ((s, c) for _at, s, c in page) if key in items],
+        "next_offset": offset + limit if len(recent) > offset + limit else None,
+        "waiting": len(invitations) + sum(
+            len({q["id"] for h in i["conversation"]["hosting"] for q in h["requests"]}) for i in requests),
+    }
 
 
 def kept_for_replies(model):
@@ -636,8 +871,8 @@ class Conversation:
             row.commenter_passed_at = row.commenter_passed_at or self.now
 
     def invite(self, citizen_id: int, side: str, by: tuple):
-        """Invite someone who commented here. Returns the row; its
-        status is 'in' when they had already asked, since both said yes."""
+        """Invite someone. Returns the row; its status is 'in' when they
+        had already asked, since both said yes."""
         self.require_open()
         row = self.row_for(citizen_id)
         if row is not None and row.status == IN:
@@ -650,7 +885,7 @@ class Conversation:
         invited_at = "owner_invited_at" if side == OWNER else "commenter_invited_at"
         if row is not None and getattr(row, invited_at) is not None:
             raise HTTPException(status_code=409, detail="Each side can invite a person once.")
-        if citizen_id not in self._people_to_invite():
+        if not self._can_invite(citizen_id):
             raise HTTPException(status_code=409, detail="They can't be invited to this conversation.")
         self._require_seat(side)
         row = row or self._new_row(citizen_id)
@@ -698,49 +933,117 @@ class Conversation:
 
     # Who can be invited ------------------------------------------------
 
-    def _people_to_invite(self) -> dict:
-        """{citizen id: their newest live comment here} for everyone who
-        commented on this post or poll, leaving out the two sides,
-        accounts that can't be used and anyone who turned invitations
-        off."""
-        model = type(self.parent)
-        holds = (model.post_id == self.parent.post_id) if self.surface == POST else (
-            model.poll_id == self.parent.poll_id)
-        newest: dict = {}
-        for c in (self.db.query(model)
-                  .filter(holds, model.citizen_id.isnot(None), model.deleted_at.is_(None))
-                  .order_by(model.id.desc()).limit(1000)):
-            newest.setdefault(c.citizen_id, c)
-        sides = {i for k, i in (author_of(self.parent), ("citizen", getattr(self.container, "author_citizen_id", None)))
-                 if k == "citizen"}
-        ids = _usable_citizens(self.db, set(newest) - sides)
-        off = {
-            i for (i,) in self.db.query(CitizenAccount.id).filter(
-                CitizenAccount.id.in_(ids), CitizenAccount.guest_invites_off_at.isnot(None))
-        } if ids else set()
-        return {i: c for i, c in newest.items() if i in ids and i not in off}
+    def _invitable(self):
+        """Accounts that can be invited here at all: usable, not one of
+        the two sides, and invitations not turned off."""
+        sides = [i for k, i in (author_of(self.parent), ("citizen", getattr(self.container, "author_citizen_id", None)))
+                 if k == "citizen" and i is not None]
+        return self.db.query(CitizenAccount).filter(
+            CitizenAccount.is_active.is_(True),
+            CitizenAccount.suspended_at.is_(None),
+            CitizenAccount.self_deleted_at.is_(None),
+            CitizenAccount.guest_invites_off_at.is_(None),
+            CitizenAccount.id.notin_(sides),
+        )
 
-    def invite_list(self, side: str) -> list:
-        """The people this side can invite, and the ones whose
-        invitation from this side is still waiting. Name and words both
-        come from the comment they wrote here, which is already public."""
+    def _commented_here(self):
+        model = type(self.parent)
+        return exists().where(model.citizen_id == CitizenAccount.id, _holds(model, self.parent),
+                              model.deleted_at.is_(None))
+
+    def _found_by_name(self):
+        """SQL: anyone may find and invite them by name."""
+        return and_(CitizenAccount.guest_invites_from.is_(None), has_public_posts())
+
+    def _can_invite(self, citizen_id: int) -> bool:
+        return self._invitable().filter(
+            CitizenAccount.id == citizen_id, or_(self._commented_here(), self._found_by_name()),
+        ).first() is not None
+
+    def people_to_invite(self, side: str, query: str = "") -> dict:
+        """Who this side can invite: `people` commented on this post or
+        poll, newest comment first; `others` are found by name across
+        CivicView, only while searching. Names and comments are already
+        public. Left out: people already in, and the other side's
+        invitations. Someone this side invited before shows only in a
+        search, marked used, since each side can invite a person once."""
         invited_at = "owner_invited_at" if side == OWNER else "commenter_invited_at"
-        out = []
-        for citizen_id, c in self._people_to_invite().items():
-            row = self.row_for(citizen_id)
-            waiting = _waiting(row, self.now)
-            pending_here = waiting and row.status == INVITED and row.side == side
-            if row is not None and not pending_here:
-                if row.status == IN or waiting or getattr(row, invited_at) is not None:
-                    continue
-            words = " ".join((c.body or "").split())
-            out.append({
-                "citizen_id": citizen_id,
-                "name": c.citizen_display_name,
-                "words": words if len(words) <= 90 else words[:89].rstrip() + "…",
-                "invited": pending_here,
-                "guest_id": row.id if pending_here else None,
-            })
-            if len(out) >= INVITE_LIST_MAX:
-                break
+        pending, used, hidden = {}, set(), set()
+        for g in self.rows:
+            if g.status == INVITED and _waiting(g, self.now) and g.side == side:
+                pending[g.citizen_id] = g.id
+            elif g.status == IN or _waiting(g, self.now):
+                hidden.add(g.citizen_id)
+            elif getattr(g, invited_at) is not None:
+                used.add(g.citizen_id)
+        typed = display_names.name_words(query)
+        searching = sum(map(len, typed)) >= SEARCH_MIN_LETTERS
+
+        base = self._invitable().filter(CitizenAccount.id.notin_(hidden if searching else hidden | used))
+        if searching:
+            base = base.filter(*(CitizenAccount.name_key.contains(t, autoescape=True) for t in typed))
+
+        def shown(c, comment=None, place=None) -> dict:
+            return {
+                "citizen_id": c.id, "name": c.display_name, "comment": comment, "place": place,
+                "invited": c.id in pending, "guest_id": pending.get(c.id), "used": c.id in used,
+            }
+
+        model = type(self.parent)
+        newest = (
+            self.db.query(model.citizen_id.label("cid"), func.max(model.id).label("mid"))
+            .filter(_holds(model, self.parent), model.citizen_id.isnot(None), model.deleted_at.is_(None))
+            .group_by(model.citizen_id)
+            .subquery()
+        )
+        here = base.join(newest, newest.c.cid == CitizenAccount.id)
+        total = None
+        if searching:
+            found = [c for c in here.order_by(newest.c.mid.desc()).limit(1000)
+                     if display_names.name_matches(c.display_name, query)]
+            total = len(found)
+            found = found[:INVITE_LIST_MAX]
+        else:
+            total = here.count()
+            found = here.order_by(newest.c.mid.desc()).limit(INVITE_LIST_MAX).all()
+        words = _newest_comments(self.db, self.parent, [c.id for c in found])
+        people = [shown(c, comment=words.get(c.id)) for c in found]
+
+        others: list = []
+        if searching:
+            key = "".join(typed)
+            rows = [
+                c for c in base.filter(self._found_by_name(), ~self._commented_here())
+                .order_by(CitizenAccount.name_key).limit(500)
+                if display_names.name_matches(c.display_name, query)
+            ]
+            rows.sort(key=lambda c: (c.name_key != key, not (c.name_key or "").startswith(key), c.name_key or ""))
+            rows = rows[:SEARCH_MAX]
+            places = _public_places(self.db, rows)
+            others = [shown(c, place=places.get(c.id)) for c in rows]
+        return {"people": people, "total": total, "others": others}
+
+
+def _public_places(db, citizens: list) -> dict:
+    """{citizen id: "FL-17"}, to tell two people apart: the district (or
+    state) shown on their newest public comment. For someone who has only
+    started polls, the one their polls show, which is the account's."""
+    ids = [c.id for c in citizens]
+    out: dict = {}
+    if not ids:
         return out
+    seen: dict = {}
+    for model in (PostComment, PollComment):
+        newest = (
+            db.query(func.max(model.id)).filter(model.citizen_id.in_(ids), model.deleted_at.is_(None))
+            .group_by(model.citizen_id)
+        )
+        for cid, district, state, at in db.query(
+                model.citizen_id, model.scope_district, model.scope_state, model.created_at).filter(model.id.in_(newest)):
+            if cid not in seen or at > seen[cid]:
+                seen[cid] = at
+                out[cid] = district or state
+    for c in citizens:
+        if c.id not in seen:
+            out[c.id] = c.congressional_district or c.state
+    return out

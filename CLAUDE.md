@@ -334,14 +334,34 @@ or poll and whoever wrote the comment; each can bring in other citizens.
   official are one side and share its 3 seats.
 - **Always public to read**, and every guest reply says how they got in
   ("Invited by X" / "Asked to join, accepted by X").
-- **No searching for citizens:** the invite list is only people who
-  commented on that post or poll. A side sees its own requests, guests
-  and seat count, never the other side's; readers see none of it.
+- **Who can be invited** (changed by Jeffrey 2026-12-29): people who
+  commented on that post or poll, one line each with an arrow for their
+  comment, 8 then "Show more"; and by name search, anyone with something
+  public anywhere on CivicView (`has_public_posts`). **Never make a
+  citizen who has not posted findable**, in this search or any other:
+  nobody can tell today that they have an account. The app offers "Copy
+  link" for them instead. A search shows a name and the district on their
+  public comments, nothing else. What is typed goes in a POST body, never
+  a URL.
+- **Each citizen chooses** in "Conversation invitations": Anyone (the
+  default), Where I commented (listed there, never found by name) or Off.
+- A side sees its own requests (with what the asker wrote on that post),
+  guests and seat count, never the other side's; readers see none of it.
+- **Everyone can see who is in it** (Jeffrey, 2026-12-29): `people`, the
+  two sides and then the guests, also one who has joined but not replied.
+  The app shows the line once there is a guest. Whoever asks or is invited
+  is told their name will be listed before they join; keep that wording
+  with it. A request or invitation still waiting is never in it.
+- **The Conversations page** (2026-12-29): `GET /api/conversations/mine`,
+  one signed-in account at a time: invitations, requests for its side,
+  its conversations and what it asked for. A tab on the citizen dashboard
+  (with how many are waiting) and a card on an official's or a
+  candidate's page Dashboard. It is built with the same `describe_all` as
+  the comments, so it can't offer something the conversation doesn't.
 - **No messages** on a request or an invitation. CivicView has no private
   messages. No replies to replies, and no officials as guests.
 - One request per person per conversation, one invitation per person from
-  each side, 10 requests waiting at most. "Conversation invitations" in
-  notification settings turns invitations off.
+  each side, 10 requests waiting at most.
 - From the day an official leaves office or a campaign ends: no new
   guests; the ones in keep talking until the archive.
 - **A comment always loads with its whole conversation:** limits, sorts
@@ -350,6 +370,7 @@ or poll and whoever wrote the comment; each can bring in other citizens.
   moderation takes its conversation with it.
 - **Off switch:** `GUEST_REPLIES_ENABLED=false` in Render (unset = on).
 - App: `components/polls/ConversationGuests.js` (end of the replies),
+  `ConversationsPanel.js` (the Conversations page),
   `GuestInviteNotice.js` (Join in the bell), `lib/replyText.js` (wording).
   Tests: `tests/test_guest_replies.py`, `tests/test_reply_conversations.py`.
 
@@ -453,7 +474,7 @@ Jeffrey's decisions, `feat/phone-notifications`. Runbook:
 - **One settings list replaces the 32 per-item switches.** Rows:
   Officials you track, Events, Replies to your comments, Bill updates,
   Poll results, Election reminders, Changes to pages you track, then the
-  Conversation invitations row (On or Off, 2026-12-28), the
+  Conversation invitations row (Anyone, Where I commented, Off), the
   Weekly email digest row, Quiet hours, Push alerts and (app only)
   Notification details. One dropdown per row (Bell and push / Bell only / Off, plus
   email choices where there is email). Enforced on the server by

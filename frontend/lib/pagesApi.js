@@ -924,8 +924,19 @@ export async function conversationAction(surface, commentId, action, body = {}) 
   return request(`/api/conversations/${surface}/${commentId}/${action}`, { method: 'POST', body });
 }
 
-export async function fetchInviteList(surface, commentId, asIdentity) {
-  return request(`/api/conversations/${surface}/${commentId}/invite-list?as_identity=${encodeURIComponent(asIdentity)}`);
+// Who a side can invite: { people, total, others }. query searches by
+// name; it goes in the body, so what is typed never lands in a URL.
+export async function fetchPeopleToInvite(surface, commentId, asIdentity, query = '') {
+  return request(`/api/conversations/${surface}/${commentId}/people`, {
+    method: 'POST', body: { as_identity: asIdentity, q: query },
+  });
+}
+
+// The Conversations page (2026-12-29) for one signed-in account:
+// { invitations, requests, asked, conversations, next_offset, waiting }.
+// Only conversations is paged; next_offset is null on the last page.
+export async function fetchMyConversations(asIdentity, offset = 0) {
+  return request(`/api/conversations/mine?as_identity=${asIdentity}&offset=${offset}`);
 }
 
 export async function dismissPreClaimArchive(officialId) {

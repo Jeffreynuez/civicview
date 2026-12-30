@@ -69,6 +69,11 @@ export default function GuestInviteNotice({ notification: n, onOpen, onAnswered 
         )}
       </button>
       <div style={{ padding: '0 8px 8px' }}>
+        {state === 'open' && (
+          <div style={{ marginBottom: 6, fontSize: '0.7rem', color: 'var(--cl-text-light)', lineHeight: 1.35 }}>
+            If you join, your name is listed in it, and everyone can read what you write.
+          </div>
+        )}
         {state === 'open' ? (
           <div style={{ display: 'flex', gap: 6 }}>
             <button

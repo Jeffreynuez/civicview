@@ -7,6 +7,7 @@
 conversation hangs under. Every change answers with the conversation as
 the caller now sees it, the same shape the comment lists send.
 
+  GET  /api/conversations/mine?as_identity=&offset=         the Conversations page
   GET  /api/conversations/{surface}/{comment_id}            as the caller sees it
   The person asking or invited (their citizen account):
   POST .../ask        ask to join
@@ -15,7 +16,10 @@ the caller now sees it, the same shape the comment lists send.
   POST .../decline    say no to one
   POST .../leave      stop being a guest
   A side (as_identity picks which signed-in account is acting):
-  GET  .../invite-list?as_identity=   citizens who commented there
+  POST .../people                     who can be invited; {"q": "dee"}
+                                      searches by name (a POST so that a
+                                      name typed never lands in a URL or
+                                      a request log)
   POST .../invite                     {"citizen_id": 12}
   POST .../guests/{guest_id}/accept   let a request in
   POST .../guests/{guest_id}/not-now  hide a request from this side
@@ -25,15 +29,15 @@ the caller now sees it, the same shape the comment lists send.
 The rules are in services/conversations.py, the notices in
 services/notifications_inapp.py (emit_guest_*). Writes carry the CSRF
 token like every other write and are rate limited (middleware/
-rate_limit.py). Nothing here accepts words from the caller: a request or
-an invitation carries no message, on purpose.
+rate_limit.py). No request or invitation carries a message, on purpose:
+the only words accepted are a name to search for.
 """
 from __future__ import annotations
 
 import logging
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -42,7 +46,7 @@ from app.auth_candidate import get_optional_candidate
 from app.auth_citizen import get_optional_citizen
 from app.db import get_db
 from app.models.pages import CandidateAccount, CitizenAccount, RepAccount
-from app.schemas.pages import ConversationRead
+from app.schemas.pages import ConversationRead, MyConversations
 from app.services import conversations as convo
 from app.services import notifications_inapp as notices
 from app.services import page_lifecycle
@@ -63,18 +67,30 @@ class InviteIn(ActAs):
     citizen_id: int
 
 
+class PeopleIn(ActAs):
+    q: str = Field(default="", max_length=80)
+
+
 class InviteCandidate(BaseModel):
     citizen_id: int
     name: str
-    words: str
+    comment: Optional[str] = None  # their newest one on this post or poll
+    place: Optional[str] = None  # found by name: the district on their public comments
     invited: bool = False
     guest_id: Optional[int] = None
+    used: bool = False  # this side invited them before
 
 
 class InviteList(BaseModel):
     seats_used: int
     seats_per_side: int
     people: List[InviteCandidate] = Field(default_factory=list)
+    total: int = 0  # how many commented here, or match the search
+    others: List[InviteCandidate] = Field(default_factory=list)
+    # What the app needs for "Copy link" (lib/deepLinks.js).
+    official_id: Optional[str] = None
+    post_id: Optional[int] = None
+    poll_id: Optional[int] = None
 
 
 class Viewer:
@@ -130,6 +146,22 @@ def _notify(bg: BackgroundTasks, db: Session, emit) -> None:
     except Exception:
         db.rollback()
         logger.exception("guest notice failed")
+
+
+@router.get("/mine", response_model=MyConversations)
+def my_conversations(
+    response: Response,
+    as_identity: Literal["citizen", "rep", "candidate"] = "citizen",
+    offset: int = Query(default=0, ge=0, le=2 * convo.MINE_MAX),
+    db: Session = Depends(get_db), viewer: Viewer = Depends(),
+):
+    """One signed-in account's invitations, requests and conversations.
+    Asking for an account you are not signed in to is a 401."""
+    account = viewer.all[as_identity]
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to see your conversations.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return MyConversations(**convo.conversations_of(db, as_identity, account, offset=offset))
 
 
 @router.get("/{surface}/{comment_id}", response_model=ConversationRead)
@@ -204,15 +236,18 @@ def leave_conversation(surface: Surface, comment_id: int, db: Session = Depends(
 
 # ── A side ───────────────────────────────────────────────────────────
 
-@router.get("/{surface}/{comment_id}/invite-list", response_model=InviteList)
-def invite_list(surface: Surface, comment_id: int, as_identity: Optional[str] = None,
-                db: Session = Depends(get_db), viewer: Viewer = Depends()):
+@router.post("/{surface}/{comment_id}/people", response_model=InviteList)
+def people_to_invite(surface: Surface, comment_id: int, body: Optional[PeopleIn] = None,
+                     db: Session = Depends(get_db), viewer: Viewer = Depends()):
+    body = body or PeopleIn()
     talk = convo.Conversation(db, surface, comment_id, lock=False)
-    side, _by, _name = _host(db, talk, viewer, as_identity)
+    side, _by, _name = _host(db, talk, viewer, body.as_identity)
     talk.require_open()
     return InviteList(
         seats_used=convo.seats_used(talk.rows, side), seats_per_side=convo.SEATS_PER_SIDE,
-        people=[InviteCandidate(**p) for p in talk.invite_list(side)],
+        official_id=talk.page_id,
+        post_id=getattr(talk.parent, "post_id", None), poll_id=getattr(talk.parent, "poll_id", None),
+        **talk.people_to_invite(side, body.q),
     )
 
 

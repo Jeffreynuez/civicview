@@ -82,6 +82,8 @@ export default function FeedCard({
   card,
   kind = 'poll',
   isCommentsOpen,
+  // { commentId, at }: open the comments at this conversation.
+  focusComment = null,
   onToggleComments,
   // onCardUpdated(cardId, patch) — preferred: merge patched fields
   // into one card in place; no full feed reload, no scroll jump.
@@ -1030,6 +1032,7 @@ export default function FeedCard({
             signedIn={signedIn}
             onLoginRequired={onLoginRequired}
             onMutated={onMutated}
+            focus={focusComment}
           />
         </div>
       )}
