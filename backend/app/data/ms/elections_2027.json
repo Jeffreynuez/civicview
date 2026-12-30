@@ -1,0 +1,228 @@
+{
+  "_note": "Mississippi 2027 elections. The 2026 file (elections.json) stays as it is: former candidates' pages take their year from it. Each date was read on the official page in key_date_sources on the day in key_date_retrieved. No candidates are listed: nobody is on an official certified list yet (docs/election-candidates.md, \"The next cycle\").",
+  "state": "MS",
+  "state_name": "Mississippi",
+  "cycle": "2027",
+  "key_dates": {
+    "primary": "2027-08-03",
+    "voter_registration_deadline_primary": "2027-07-06",
+    "primary_runoff": "2027-08-31",
+    "general": "2027-11-02",
+    "voter_registration_deadline_general": "2027-10-04",
+    "mail_ballot_return_deadline_general": "Postmarked by 2027-11-02, received by 2027-11-09"
+  },
+  "key_date_sources": {
+    "primary": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+    "voter_registration_deadline_primary": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+    "primary_runoff": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+    "general": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+    "voter_registration_deadline_general": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+    "mail_ballot_return_deadline_general": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf"
+  },
+  "key_date_retrieved": {
+    "primary": "2026-12-30",
+    "voter_registration_deadline_primary": "2026-12-30",
+    "primary_runoff": "2026-12-30",
+    "general": "2026-12-30",
+    "voter_registration_deadline_general": "2026-12-30",
+    "mail_ballot_return_deadline_general": "2026-12-30"
+  },
+  "voter_info": {
+    "_note": "Read by election reminders and shown on the Elections tab, like the 2026 file's voter_info. Checked on the official pages 2026-12-30.",
+    "official_site": "https://www.sos.ms.gov/yall-vote",
+    "links": {
+      "registration": "https://www.sos.ms.gov/elections-voting/voter-registration-information",
+      "check_registration": "https://www.sos.ms.gov/elections-voting/voter-registration-information",
+      "mail_ballot": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+      "polling_place": "https://myelectionday.sos.state.ms.us/VoterOutreach/Pages/VOSearch.aspx",
+      "sample_ballot": "https://myelectionday.sos.state.ms.us/VoterOutreach/Pages/VOSearch.aspx",
+      "track_ballot": "https://myelectionday.sos.state.ms.us/VoterOutreach/Pages/VOSearch.aspx"
+    },
+    "poll_hours": {
+      "open": "07:00",
+      "close": "19:00",
+      "source_url": "https://www.sos.ms.gov/content/documents/elections/yallvotedocs/2026%20Mississippi%20Voter%20Information%20Guide.pdf",
+      "retrieved": "2026-12-30"
+    },
+    "deadline_times": {
+      "voter_registration_deadline_primary": "17:00",
+      "voter_registration_deadline_general": "17:00"
+    },
+    "no_reminder": {
+      "vote_by_mail_request_deadline_primary": {
+        "reason": "No statewide deadline to request a mail ballot was found on Mississippi's official election pages.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "vote_by_mail_request_deadline_primary_runoff": {
+        "reason": "No statewide deadline to request a mail ballot was found on Mississippi's official election pages.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "vote_by_mail_request_deadline_general": {
+        "reason": "No statewide deadline to request a mail ballot was found on Mississippi's official election pages.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "early_voting_window_primary": {
+        "reason": "Mississippi has no early in-person voting period.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "early_voting_window_primary_runoff": {
+        "reason": "Mississippi has no early in-person voting period.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "early_voting_window_general": {
+        "reason": "Mississippi has no early in-person voting period.",
+        "source_url": "https://www.sos.ms.gov/yall-vote/absentee-voting-information",
+        "retrieved": "2026-12-30"
+      },
+      "voter_registration_deadline_primary_runoff": {
+        "reason": "Mississippi's official calendar prints two different dates for mailed registrations before the runoff.",
+        "source_url": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+        "retrieved": "2026-12-30"
+      }
+    }
+  },
+  "races": [
+    {
+      "id": "ms-2027-gov",
+      "office": "Governor of Mississippi",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-lt-gov",
+      "office": "Lieutenant Governor of Mississippi",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-sos",
+      "office": "Secretary of State",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-ag",
+      "office": "Attorney General",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-auditor",
+      "office": "State Auditor",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-treasurer",
+      "office": "State Treasurer",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-agriculture",
+      "office": "Commissioner of Agriculture and Commerce",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    },
+    {
+      "id": "ms-2027-insurance",
+      "office": "Commissioner of Insurance",
+      "level": "state",
+      "jurisdiction": "MS",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://www.sos.ms.gov/sites/default/files/publications/Election%20Calendar_2026.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates file from January 4 to February 1, 2027.",
+      "candidates_note_source": "https://www.sos.ms.gov/content/documents/elections/2027%20Elections%20Calendar%20final.12.9.2026.pdf",
+      "candidates_note_retrieved": "2026-12-30",
+      "notes": "If a general election runoff is needed, it is on November 30, 2027."
+    }
+  ],
+  "ballot_measures": {}
+}

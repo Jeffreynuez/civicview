@@ -1,0 +1,181 @@
+{
+  "_note": "Kentucky 2027 elections. The 2026 file (elections.json) stays as it is: former candidates' pages take their year from it. Each date was read on the official page in key_date_sources on the day in key_date_retrieved. No candidates are listed: nobody is on an official certified list yet (docs/election-candidates.md, \"The next cycle\").",
+  "state": "KY",
+  "state_name": "Kentucky",
+  "cycle": "2027",
+  "closed_primary": true,
+  "closed_primary_note": "In Kentucky's primary you can vote only for your own party's candidates, and in any nonpartisan races. December 31, 2026 is the last day to change parties and vote in that party's primary.",
+  "closed_primary_source_url": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+  "key_dates": {
+    "primary": "2027-05-18",
+    "party_change_deadline_primary": "2026-12-31",
+    "voter_registration_deadline_primary": "2027-04-19",
+    "vote_by_mail_request_deadline_primary": "2027-05-04",
+    "early_voting_window_primary": "2027-05-13 to 2027-05-15",
+    "general": "2027-11-02",
+    "voter_registration_deadline_general": "2027-10-04",
+    "vote_by_mail_request_deadline_general": "2027-10-19",
+    "mail_ballot_return_deadline_general": "Received by 2027-11-02, 6 p.m.",
+    "early_voting_window_general": "2027-10-28 to 2027-10-30"
+  },
+  "key_date_sources": {
+    "primary": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "party_change_deadline_primary": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "voter_registration_deadline_primary": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "vote_by_mail_request_deadline_primary": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "early_voting_window_primary": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "general": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "voter_registration_deadline_general": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "vote_by_mail_request_deadline_general": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "mail_ballot_return_deadline_general": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+    "early_voting_window_general": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf"
+  },
+  "key_date_retrieved": {
+    "primary": "2026-12-30",
+    "party_change_deadline_primary": "2026-12-30",
+    "voter_registration_deadline_primary": "2026-12-30",
+    "vote_by_mail_request_deadline_primary": "2026-12-30",
+    "early_voting_window_primary": "2026-12-30",
+    "general": "2026-12-30",
+    "voter_registration_deadline_general": "2026-12-30",
+    "vote_by_mail_request_deadline_general": "2026-12-30",
+    "mail_ballot_return_deadline_general": "2026-12-30",
+    "early_voting_window_general": "2026-12-30"
+  },
+  "voter_info": {
+    "_note": "Read by election reminders and shown on the Elections tab, like the 2026 file's voter_info. Checked on the official pages 2026-12-30.",
+    "official_site": "https://elect.ky.gov/",
+    "links": {
+      "registration": "https://vrsws.sos.ky.gov/ovrweb",
+      "check_registration": "https://vrsws.sos.ky.gov/VIC",
+      "mail_ballot": "https://elect.ky.gov/Voters/Pages/Absentee-Voting.aspx",
+      "early_voting": "https://elect.ky.gov/Voters/Pages/Polling-Locations.aspx",
+      "polling_place": "https://vrsws.sos.ky.gov/VIC",
+      "sample_ballot": "https://web.sos.ky.gov/electionballots/",
+      "track_ballot": "https://vrsws.sos.ky.gov/VIC"
+    },
+    "poll_hours": {
+      "open": "06:00",
+      "close": "18:00",
+      "source_url": "https://elect.ky.gov/Frequently-Asked-Questions/Pages/Election-Day-Information.aspx",
+      "retrieved": "2026-12-30"
+    },
+    "deadline_times": {
+      "voter_registration_deadline_primary": "16:00",
+      "voter_registration_deadline_general": "16:00"
+    },
+    "reminder_notes": {
+      "vote_by_mail_request_deadline_primary": "Mail voting in Kentucky is only for voters who meet the state's eligibility rules. Check them on the official site.",
+      "vote_by_mail_request_deadline_general": "Mail voting in Kentucky is only for voters who meet the state's eligibility rules. Check them on the official site."
+    },
+    "reminder_note_sources": {
+      "vote_by_mail_request_deadline_primary": {
+        "source_url": "https://elect.ky.gov/Voters/Pages/Absentee-Voting.aspx",
+        "retrieved": "2026-10-16"
+      },
+      "vote_by_mail_request_deadline_general": {
+        "source_url": "https://elect.ky.gov/Voters/Pages/Absentee-Voting.aspx",
+        "retrieved": "2026-10-16"
+      }
+    }
+  },
+  "races": [
+    {
+      "id": "ky-2027-gov",
+      "office": "Governor and Lieutenant Governor of Kentucky",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    },
+    {
+      "id": "ky-2027-sos",
+      "office": "Secretary of State",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    },
+    {
+      "id": "ky-2027-ag",
+      "office": "Attorney General",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    },
+    {
+      "id": "ky-2027-auditor",
+      "office": "Auditor of Public Accounts",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    },
+    {
+      "id": "ky-2027-treasurer",
+      "office": "State Treasurer",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    },
+    {
+      "id": "ky-2027-agriculture",
+      "office": "Commissioner of Agriculture",
+      "level": "state",
+      "jurisdiction": "KY",
+      "seat_type": "executive",
+      "term_length_years": 4,
+      "primary_candidates": {},
+      "general_candidates": [],
+      "incumbent_candidate_id": null,
+      "office_source_url": "https://elect.ky.gov/Resources/Documents/Election%20Schedule%202026-2036.pdf",
+      "office_retrieved": "2026-12-30",
+      "candidates_note": "Candidates in the party primaries file by January 8, 2027.",
+      "candidates_note_source": "https://elect.ky.gov/Resources/Documents/2027%20Election%20Calendar.pdf",
+      "candidates_note_retrieved": "2026-12-30"
+    }
+  ],
+  "ballot_measures": {}
+}

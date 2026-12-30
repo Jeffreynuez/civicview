@@ -108,6 +108,11 @@ Then update `backend/app/data/federal/federal_officials.json` by hand:
 
 ## Step 3: elections
 
+The 2027 elections have their own files (`elections_2027.json`, see "The
+next cycle" in `docs/election-candidates.md`). Kentucky's certified
+primary list and Mississippi's qualified candidates come out during the
+first half of 2027.
+
 The 2026 races are over. Check that no candidate file still describes a
 2026 race as upcoming, and that incumbents in the CA, NY, PA and TX
 `candidates.json` and `elections.json` point at people who hold the

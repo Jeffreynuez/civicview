@@ -8,7 +8,7 @@ invented measures could reach production unnoticed. Every rule below
 encodes a mistake that has actually happened in this repo. It reads
 files only; it never calls the network or the app.
 
-Elections (every <state>/elections.json):
+Elections (every <state>/elections.json, and elections_<year>.json for a later cycle):
   E-1  race ids are unique and start with "<state>-"
   E-2  every candidate id a race names exists in <state>/candidates.json
   E-3  key dates are real calendar dates (YYYY-MM-DD)
@@ -75,6 +75,9 @@ Elections (every <state>/elections.json):
        campaign (withdrawn or eliminated) carries a source and an
        ended_recorded_on or ended_on date, so its page is not stuck
        read-only
+  E-18 a later cycle's file is named for its year (elections_2027.json),
+       its dates and race ids are of that year, and each race names the
+       official pages for the office and for when candidates file
 Candidates (every <state>/candidates.json):
   C-1  a record's own "id", when present, matches its key
   C-2  no two records for the same person and office unless one is
@@ -520,11 +523,30 @@ def lint_all_key_date_sources(doc: dict, where: str) -> None:
                     "the mail voting eligibility note needs its page in reminder_note_sources")
 
 
-def lint_elections(state_dir: Path) -> None:
-    path = state_dir / "elections.json"
+def lint_elections(path: Path) -> None:
+    state_dir = path.parent
     state = state_dir.name
     doc = _load(path)
     where = _rel(path)
+    # E-18: a later cycle has its own file, named for its year.
+    cycle = str(doc.get("cycle") or "")
+    if path.name != "elections.json":
+        if path.name != f"elections_{cycle}.json":
+            problem("E-18", where, f"cycle {cycle!r} does not match the file name")
+        if doc.get("state") != state.upper():
+            problem("E-18", where, f"state {doc.get('state')!r} does not match the folder")
+        for phase in REMINDER_PHASES:
+            value = (doc.get("key_dates") or {}).get(phase)
+            if value and not str(value).startswith(f"{cycle}-"):
+                problem("E-18", f"{where} key_dates.{phase}", f"{value} is not in {cycle}")
+        for race in doc.get("races") or []:
+            if f"-{cycle}-" not in str(race.get("id")):
+                problem("E-18", f"{where} {race.get('id')}", f"race id does not name {cycle}")
+            for field in ("office_source_url", "candidates_note_source"):
+                if not _official(race.get(field)):
+                    problem("E-18", f"{where} {race.get('id')}", f"{field} is not an official https page")
+        if doc.get("closed_primary_note") and not _official(doc.get("closed_primary_source_url")):
+            problem("E-18", f"{where} closed_primary_note", "needs an official https closed_primary_source_url")
     # A state can have election dates before it has any candidates
     # (docs/election-reminders.md): no candidates.json means none.
     c_path = state_dir / "candidates.json"
@@ -856,8 +878,8 @@ def main() -> int:
     for path in files:
         lint_everywhere(path, _load(path))
     for sd in state_dirs:
-        if (sd / "elections.json").exists():
-            lint_elections(sd)
+        for path in sorted(sd.glob("elections*.json")):
+            lint_elections(path)
         if (sd / "candidates.json").exists():
             lint_candidates(sd / "candidates.json")
         if (sd / "state_officials.json").exists():

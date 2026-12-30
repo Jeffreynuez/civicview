@@ -154,8 +154,10 @@ export default function BallotTab({
 
   const view = mode === 'personal' ? personalized : full;
 
+  // The current cycle, then any later one the state has a file for
+  // (later_elections, 2026-12-30). A finished cycle drops out by itself.
   const elections = useMemo(
-    () => buildElections(view, mode, stateCode),
+    () => [view, ...(view?.later_elections || [])].flatMap((v) => buildElections(v, mode, stateCode)),
     [view, mode, stateCode]
   );
 
@@ -292,7 +294,7 @@ export default function BallotTab({
             highlightCandidateId={highlightCandidateId}
             onFocusCandidateConsumed={onFocusCandidateConsumed}
             onHighlightConsumed={onHighlightConsumed}
-            primaryResultsUrl={view?.primary_status?.results_source_url || null}
+            primaryResultsUrl={el.primaryResultsUrl || null}
           />
         ))
       )}
@@ -329,7 +331,9 @@ function buildElections(view, mode, stateCode) {
   const primaryRaces = races
     .map((r) => {
       const cands = Object.values(r.primary_candidates || {}).flat().filter(Boolean);
-      if (!cands.length) return null;
+      // Without candidates a race shows on the primary only when its
+      // file says when they file (candidates_note: a coming election).
+      if (!cands.length && !(primaryDate && r.candidates_note)) return null;
       return { ...r, _displayCandidates: cands, _phase: 'primary' };
     })
     .filter(Boolean);
@@ -356,6 +360,8 @@ function buildElections(view, mode, stateCode) {
       title: `${cycle} ${stateCode || ''} Primary Election`.replace(/\s+/g, ' ').trim(),
       phase: 'primary',
       closed_primary: closedPrimary,
+      closed_primary_note: view.closed_primary_note || null,
+      primaryResultsUrl: view.primary_status?.results_source_url || null,
       date: primaryDate,
       races: primaryRaces,
       measures: primaryMeasures,
@@ -398,8 +404,17 @@ function buildElections(view, mode, stateCode) {
 // documented in docs/election-reminders.md.
 const KEY_DATE_ROWS = {
   primary: [
-    { key: 'voter_registration_deadline_primary', label: 'Voter registration' },
+    { key: 'party_change_deadline_primary', label: 'Change parties by' },
+    { key: 'voter_registration_deadline_primary', label: 'Voter registration', unlessAny: [
+      'voter_registration_online_primary', 'voter_registration_mail_primary', 'voter_registration_in_person_primary',
+    ] },
+    { key: 'voter_registration_online_primary', label: 'Register online' },
+    { key: 'voter_registration_mail_primary', label: 'Register by mail' },
+    { key: 'voter_registration_in_person_primary', label: 'Register in person' },
+    { key: 'vote_by_mail_request_deadline_primary', label: 'Mail ballot request' },
+    { key: 'mail_ballot_return_deadline_primary', label: 'Mail ballot return' },
     { key: 'early_voting_window_primary', label: 'Early voting' },
+    { key: 'primary_runoff', label: 'Runoff, if needed' },
   ],
   general: [
     // The reminder date. Shown only when the by-method rows are absent,
@@ -514,6 +529,13 @@ function isPastIso(iso) {
   t.setHours(0, 0, 0, 0);
   return d < t;
 }
+// More than 60 days ahead.
+function isFarOff(iso) {
+  if (!iso) return false;
+  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
+  if (isNaN(d.getTime())) return false;
+  return d.getTime() - Date.now() > 60 * 24 * 60 * 60 * 1000;
+}
 function firstUpcomingIdx(elections) {
   const i = (elections || []).findIndex((el) => !isPastIso(el.date));
   return i === -1 ? 0 : i;
@@ -540,6 +562,8 @@ function ElectionCard({
   const raceCount = election.races.length;
   const measureCount = election.measures.length;
   const sampleBallotUrl = (election.links || []).find((l) => l.key === 'sample_ballot')?.url || null;
+  // Sample ballots come out weeks before an election, not months.
+  const sampleBallotOut = !isFarOff(election.date);
   const isPrimary = election.phase === 'primary';
   // A local calendar day (see isPastIso), so Election Day is not
   // labeled Completed while the polls are open.
@@ -683,12 +707,17 @@ function ElectionCard({
                   color: 'var(--cl-up-text)',
                 }}
               >
-                <strong>Closed primary.</strong> Most states only let
-                registered partisans vote in their party&rsquo;s primary.
-                If you&rsquo;re not registered with a party in
-                {stateCode ? ` ${stateCode}` : ' your state'}, you may
-                not see all races. Update your registration to switch
-                parties before the deadline.
+                <strong>Closed primary.</strong>{' '}
+                {election.closed_primary_note || (
+                  <>
+                    Most states only let
+                    registered partisans vote in their party&rsquo;s primary.
+                    If you&rsquo;re not registered with a party in
+                    {stateCode ? ` ${stateCode}` : ' your state'}, you may
+                    not see all races. Update your registration to switch
+                    parties before the deadline.
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -758,7 +787,9 @@ function ElectionCard({
             }}>
               <strong>{COVERAGE_TITLE}</strong>{' '}
               {coverageSentences(election.coverage)}{' '}
-              {sampleBallotUrl ? (
+              {!sampleBallotOut ? (
+                'Your official sample ballot will show everything on your ballot closer to the election.'
+              ) : sampleBallotUrl ? (
                 <>
                   Your{' '}
                   <FileLink href={sampleBallotUrl} style={{ color: 'var(--cl-accent)', fontWeight: 600 }}>
@@ -937,7 +968,7 @@ function RaceCard({
   }, [forceExpanded]);
   const incumbent = race.incumbent || null;
   const candidates = displayCandidates || [];
-  const noneListed = phase === 'general' && candidates.length === 0;
+  const noneListed = candidates.length === 0 && (phase === 'general' || Boolean(race.candidates_note));
   const raceSampleBallotUrl = (electionLinks || []).find((l) => l.key === 'sample_ballot')?.url || null;
   // Every verified race says the same thing about write-ins, with a link
   // to the state's own list (house rule: write-ins are left out).
@@ -1044,7 +1075,9 @@ function RaceCard({
       {noneListed && (
         <div data-tutorial="race-none-listed" style={{ fontSize: '0.78rem', color: 'var(--cl-text)', marginTop: '6px', lineHeight: 1.45 }}>
           Candidates for this race aren&apos;t listed yet.{' '}
-          {raceSampleBallotUrl ? (
+          {race.candidates_note ? (
+            `${race.candidates_note} CivicView adds them from the state's official list.`
+          ) : raceSampleBallotUrl ? (
             <>
               Your{' '}
               <a href={raceSampleBallotUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--cl-accent)', fontWeight: 600 }}>

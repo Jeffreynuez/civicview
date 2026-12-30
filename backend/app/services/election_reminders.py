@@ -331,8 +331,35 @@ def _load_state_docs() -> dict:
     return docs
 
 
+@lru_cache(maxsize=1)
+def _load_later_docs() -> dict:
+    """{state code: [the state's later cycles, soonest first]}, from
+    elections_2027.json and so on (2026-12-30). The same format as
+    elections.json, which keeps the cycle before."""
+    docs: dict = {}
+    for path in sorted(DATA_DIR.glob("*/elections_2*.json")):
+        if path.parent.name.startswith("_"):
+            continue
+        try:
+            with path.open(encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            logger.exception("Election reminders: could not read %s", path)
+            continue
+        docs.setdefault(str(doc.get("state") or path.parent.name).upper(), []).append(doc)
+    return docs
+
+
+def docs_for_state(state: str) -> list:
+    """Every elections file one state has, the current cycle first."""
+    code = (state or "").upper()
+    first = _load_state_docs().get(code)
+    return ([first] if first else []) + list(_load_later_docs().get(code, []))
+
+
 def reload_data() -> None:
     _load_state_docs.cache_clear()
+    _load_later_docs.cache_clear()
 
 
 def covered_states(today: Optional[date] = None, docs: Optional[dict] = None) -> list:
@@ -356,10 +383,16 @@ def build_schedule(today: Optional[date] = None, docs: Optional[dict] = None) ->
     after `today`, Eastern), including ones whose send window has passed,
     plus the reminders that will not be sent and why."""
     today = today or today_et()
-    docs = docs if docs is not None else _load_state_docs()
+    if docs is None:
+        pairs = [(state, doc) for state in sorted({*_load_state_docs(), *_load_later_docs()})
+                 for doc in docs_for_state(state)]
+    else:
+        # {state: one file, or a list of them}
+        pairs = [(state, doc) for state in sorted(docs)
+                 for doc in (docs[state] if isinstance(docs[state], list) else [docs[state]])]
     out = Schedule()
-    for state in sorted(docs):
-        doc = docs.get(state) or {}
+    for state, doc in pairs:
+        doc = doc or {}
         key_dates = doc.get("key_dates") or {}
         sources = doc.get("key_date_sources") or {}
         retrieved = doc.get("key_date_retrieved") or {}

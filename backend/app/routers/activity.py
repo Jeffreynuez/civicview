@@ -357,13 +357,10 @@ def _deadline_items(state: Optional[str]) -> list[DashboardUpcoming]:
     date and an official link)."""
     if not state or len(state) != 2:
         return []
-    path = election_reminders.DATA_DIR / state.lower() / "elections.json"
-    try:
-        with path.open(encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError):
+    docs = election_reminders.docs_for_state(state)
+    if not docs:
         return []
-    sched = election_reminders.build_schedule(docs={state.upper(): doc})
+    sched = election_reminders.build_schedule(docs={state.upper(): docs})
     today = election_reminders.today_et()
     seen: set = set()
     out: list[DashboardUpcoming] = []

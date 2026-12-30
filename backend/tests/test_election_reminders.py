@@ -92,6 +92,10 @@ def main() -> int:
     full_loader = er._load_state_docs
     five = {k: v for k, v in full_loader().items() if k in ("FL", "CA", "NY", "PA", "TX")}
     er._load_state_docs = lambda: five
+    # Later cycles (elections_2027.json) have tests/test_later_elections.py;
+    # section 12 checks their real files together with the others.
+    later_loader = er._load_later_docs
+    er._load_later_docs = lambda: {}
 
     ps._service = _CapturePush()
     es.get_email_service = lambda: _CaptureEmail()
@@ -492,6 +496,7 @@ def main() -> int:
 
     # ── 12. Every state's file, with the real data ───────────────────
     er._load_state_docs = full_loader
+    er._load_later_docs = later_loader
     all_docs = full_loader()
     full = er.build_schedule(today=date(2026, 10, 1))
     check("12 every state's reminders have an https source and an https official link",
