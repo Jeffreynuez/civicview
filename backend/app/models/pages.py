@@ -1887,6 +1887,42 @@ class CitizenWaitlist(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+# ── Candidate page requests ───────────────────────────────────────────
+class CandidatePageRequest(Base):
+    """
+    Someone running for office whose race or name isn't on CivicView
+    yet, asking for a page (civicview.app/running, 2026-12-30). A
+    listed candidate claims the page they already have instead
+    (ClaimPageModal, saved in citizen_waitlist).
+
+    Nothing is created from a row by itself: an administrator checks
+    the link against the official candidate list and adds the race.
+    The form does not ask for a party, and the request is not added to
+    any mailing list.
+
+    `notified_at` is set once the email to the administrators was
+    accepted. A row without it is sent again within a day
+    (services/page_requests.py), so a failed email cannot hide a
+    request. Rows are deleted a year after they came in.
+    """
+    __tablename__ = "candidate_page_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    office: Mapped[str] = mapped_column(String(160))
+    state: Mapped[str] = mapped_column(String(2))
+    # City, county or district, in the person's own words.
+    place: Mapped[Optional[str]] = mapped_column(String(120), default=None)
+    # When the election is, in the person's own words ("April 6, 2027").
+    election: Mapped[Optional[str]] = mapped_column(String(60), default=None)
+    # The link that shows they are running. Never fetched by the server.
+    proof_url: Mapped[str] = mapped_column(String(500))
+    note: Mapped[Optional[str]] = mapped_column(String(1000), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=None)
+
+
 # ── Appeals ───────────────────────────────────────────────────────────
 class Appeal(Base):
     """

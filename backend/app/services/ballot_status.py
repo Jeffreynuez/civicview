@@ -42,12 +42,13 @@ def on_ballot_ids() -> frozenset:
     for state_dir in sorted(DATA_DIR.iterdir()):
         if not state_dir.is_dir() or state_dir.name.startswith("_"):
             continue
-        e_path = state_dir / "elections.json"
+        # elections.json and any later cycle (elections_2027.json).
+        e_paths = sorted(state_dir.glob("elections*.json"))
         c_path = state_dir / "candidates.json"
-        if not e_path.exists() or not c_path.exists():
+        if not e_paths or not c_path.exists():
             continue
         cands = _load(c_path).get("candidates") or {}
-        for race in _load(e_path).get("races") or []:
+        for race in [r for p in e_paths for r in _load(p).get("races") or []]:
             if race.get("roster_status") != "verified_nominees":
                 continue
             # An unopposed race is not printed (Florida law), so nobody in

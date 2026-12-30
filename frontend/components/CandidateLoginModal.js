@@ -365,6 +365,11 @@ export default function CandidateLoginModal({
           Not a candidate? Use the rep or citizen sign-in instead — same
           browser can hold all three sessions but only one is active at
           a time.
+          <br />
+          Running for office and not on CivicView yet?{' '}
+          <a href="/running" style={{ color: 'var(--cl-accent)', fontWeight: 600 }}>
+            Ask for your page
+          </a>.
         </div>
         </>)}
       </div>

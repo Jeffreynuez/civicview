@@ -918,6 +918,24 @@ class WaitlistStatus(BaseModel):
     already_subscribed: bool = False
 
 
+# ── Candidate page requests (civicview.app/running) ───────────────────
+class CandidatePageRequestIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    office: str = Field(min_length=2, max_length=160)
+    state: str = Field(min_length=2, max_length=2)
+    place: Optional[str] = Field(default=None, max_length=120)
+    election: Optional[str] = Field(default=None, max_length=60)
+    proof_url: str = Field(min_length=4, max_length=500)
+    note: Optional[str] = Field(default=None, max_length=1000)
+    # Hidden on the form. People leave it empty; form-filling bots don't.
+    website: Optional[str] = Field(default=None, max_length=500)
+
+
+class CandidatePageRequestStatus(BaseModel):
+    ok: bool
+
+
 # ── Citizen-authored polls ────────────────────────────────────────────
 # Schemas for the "Subscribed citizens post polls on unclaimed rep
 # pages" feature. The poll itself reuses the existing PollCreate /

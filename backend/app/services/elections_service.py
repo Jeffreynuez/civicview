@@ -207,6 +207,8 @@ class ElectionsService:
     def __init__(self):
         # state_code -> elections payload
         self._elections_by_state: dict[str, dict] = {}
+        # state_code -> later cycles, soonest first (elections_2027.json...)
+        self._later_by_state: dict[str, list[dict]] = {}
         # candidate_id -> candidate record (flat across states for quick lookup)
         self._candidates: dict[str, dict] = {}
         self._load_all()
@@ -260,6 +262,18 @@ class ElectionsService:
                     )
                 except (json.JSONDecodeError, OSError) as e:
                     logger.error("ElectionsService: failed to load %s: %s", e_path, e)
+
+            # The next cycles (2026-12-30), one file each, beside the
+            # current one. elections.json is not replaced when a cycle
+            # ends: former candidates' pages take their year from it.
+            for later_path in sorted(state_dir.glob("elections_2*.json")):
+                try:
+                    with later_path.open("r", encoding="utf-8") as fh:
+                        later = json.load(fh)
+                    state_code = (later.get("state") or state_dir.name).upper()
+                    self._later_by_state.setdefault(state_code, []).append(later)
+                except (json.JSONDecodeError, OSError) as e:
+                    logger.error("ElectionsService: failed to load %s: %s", later_path, e)
 
     # ─── Ballot measure lookup ───────────────────────────────────────────
 
@@ -438,12 +452,20 @@ class ElectionsService:
 
     def get_elections(self, state_code: str) -> Optional[dict]:
         """Return the state's full elections payload with candidate_ids expanded
-        to full candidate records (convenient for the frontend)."""
-        raw = self._elections_by_state.get((state_code or "").upper())
+        to full candidate records (convenient for the frontend).
+        `later_elections` holds the next cycles in the same shape."""
+        code = (state_code or "").upper()
+        raw = self._elections_by_state.get(code)
         if not raw:
             return None
+        out = self._elections_payload(raw, code)
+        out["later_elections"] = [
+            self._elections_payload(later, code) for later in self._later_by_state.get(code, [])
+        ]
+        return out
 
-        out = {
+    def _elections_payload(self, raw: dict, state_code: str) -> dict:
+        return {
             "state": raw.get("state"),
             "state_name": raw.get("state_name"),
             "cycle": raw.get("cycle"),
@@ -452,6 +474,8 @@ class ElectionsService:
             # this to gate the BallotTab closed-primary disclosure banner.
             # Defaults to False — open-primary states leave it unset.
             "closed_primary": bool(raw.get("closed_primary", False)),
+            # The state's own rule, shown instead of the general sentence.
+            "closed_primary_note": raw.get("closed_primary_note") or None,
             "key_dates": raw.get("key_dates", {}),
             "key_date_sources": _date_sources(raw),
             "voter_info": _public_voter_info(raw),
@@ -474,7 +498,6 @@ class ElectionsService:
             ],
             "ballot_measures": raw.get("ballot_measures", {}),
         }
-        return out
 
     def list_states_with_elections(self) -> list[str]:
         return sorted(self._elections_by_state.keys())
@@ -526,8 +549,29 @@ class ElectionsService:
         raw = self._elections_by_state.get(state)
         if not raw:
             return None
+        geography = {
+            "state": state,
+            "county_fips": county_fips,
+            "county_name": county_name,
+            "congressional_district": congressional_district,
+            "state_senate_district": state_senate_district,
+            "state_house_district": state_house_district,
+            "city_slug": city_slug,
+        }
+        out = self._ballot_payload(raw, geography)
+        out["later_elections"] = [
+            self._ballot_payload(later, geography) for later in self._later_by_state.get(state, [])
+        ]
+        return out
 
-        target_cd = _district_key(congressional_district)
+    def _ballot_payload(self, raw: dict, geography: dict) -> dict:
+        """One cycle's ballot for one voter's geography."""
+        state = geography["state"]
+        county_fips = geography["county_fips"]
+        county_name = geography["county_name"]
+        state_senate_district = geography["state_senate_district"]
+        state_house_district = geography["state_house_district"]
+        target_cd = _district_key(geography["congressional_district"])
         target_ssd = str(state_senate_district).strip() if state_senate_district is not None else None
         target_shd = str(state_house_district).strip() if state_house_district is not None else None
 
@@ -603,25 +647,20 @@ class ElectionsService:
             # ballots gate the disclosure correctly. Same default behavior
             # as get_elections — False unless explicitly set.
             "closed_primary": bool(raw.get("closed_primary", False)),
+            # The state's own rule, shown instead of the general sentence.
+            "closed_primary_note": raw.get("closed_primary_note") or None,
             "key_dates": raw.get("key_dates", {}),
             "key_date_sources": _date_sources(raw),
             "voter_info": _public_voter_info(raw),
             "primary_status": raw.get("primary_status") or None,
             "coverage": _coverage(raw),
-            "geography": {
-                "state": state,
-                "county_fips": county_fips,
-                "county_name": county_name,
-                "congressional_district": congressional_district,
-                "state_senate_district": state_senate_district,
-                "state_house_district": state_house_district,
-                "city_slug": city_slug,
-            },
+            "geography": dict(geography),
             "races": applicable_races,
             "ballot_measures": applicable_measures,
         }
 
     def reload(self) -> None:
         self._elections_by_state = {}
+        self._later_by_state = {}
         self._candidates = {}
         self._load_all()

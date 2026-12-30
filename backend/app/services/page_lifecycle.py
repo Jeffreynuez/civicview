@@ -482,7 +482,8 @@ def _candidate_transitions() -> Iterable[Transition]:
                 recorded_on=parse_date(c.get("ended_recorded_on")),
                 incumbent=bool(c.get("incumbent")),
                 office_label=candidate_office_label(c.get("seeking_office")),
-                election_year=years.get(state),
+                # A candidate from a later cycle's file says its own year.
+                election_year=str(c.get("election_year") or "") or years.get(state),
                 display_name=c.get("name"),
                 state=state,
                 source_url=(c.get("ended_on_source") if event_on else

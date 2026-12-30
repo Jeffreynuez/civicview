@@ -12,6 +12,7 @@ import { useCandidateAuth } from '@/lib/candidateAuth';
 import FeedCard from './polls/FeedCard';
 import { STATE_NAME_TO_CODE } from '@/lib/constants';
 import { currentCongress, ordinal } from '@/lib/congress';
+import { PHASE_NAMES, isPastDay, nextElection } from '@/lib/electionCycles';
 import SelectionBadge from './SelectionBadge';
 import FollowButton from './FollowButton';
 import CompareButton from './CompareButton';
@@ -776,15 +777,19 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
   // any state-level executive seat → first race overall. The 2026 FL
   // demo data has Governor as the marquee, which falls cleanly out
   // of these rules.
+  // Only the cycle of the next election: once a cycle is over its
+  // candidates are not "on the ballot" any more (lib/electionCycles.js).
+  const next = useMemo(() => nextElection(elections), [elections]);
+  const current = next?.view || null;
   const headlineRace = useMemo(() => {
-    if (!elections?.races?.length) return null;
-    const byOffice = elections.races.find((r) => /governor/i.test(r.office || ''));
+    if (!current?.races?.length) return null;
+    const byOffice = current.races.find((r) => /governor/i.test(r.office || ''));
     if (byOffice) return byOffice;
-    const stateExec = elections.races.find(
+    const stateExec = current.races.find(
       (r) => r.level === 'state' && r.seat_type === 'executive'
     );
-    return stateExec || elections.races[0];
-  }, [elections]);
+    return stateExec || current.races[0];
+  }, [current]);
 
   // The /api/elections endpoint already expands candidate IDs into full
   // candidate records server-side (see elections_service._resolve_race),
@@ -818,7 +823,7 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
     // already lost, with nothing to say so. A roster the guards flag as
     // unresolved or unverified is not featured at all: this is the home
     // page, and a doubtful ballot does not get top billing.
-    const primaryOver = Boolean(elections?.primary_status?.concluded);
+    const primaryOver = Boolean(current?.primary_status?.concluded);
     if (primaryOver && (headlineRace.general_roster_unresolved || headlineRace.general_roster_unverified)) {
       return [];
     }
@@ -838,7 +843,7 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
       unique.push(c);
     }
     return unique;
-  }, [headlineRace, elections]);
+  }, [headlineRace, current]);
 
   const featuredCandidates = useMemo(() => {
     if (featuredPool.length === 0) return [];
@@ -858,7 +863,7 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
     <section style={{ padding: '32px 24px 16px', background: 'var(--cl-bg-soft)' }}>
       <div style={{ maxWidth: 1180, margin: '0 auto' }}>
         <SectionHeader
-          eyebrow="2026 cycle"
+          eyebrow={next ? `${next.cycle} cycle` : 'Elections'}
           title="On the ballot"
           subhead="Key dates and candidates running in your district."
           chip={null}
@@ -869,7 +874,7 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
         {open && (
           <>
             {/* A. Election center — text-only "what's happening" block. */}
-            <ElectionCenter elections={elections} stateCode={stateCode} stateName={stateName} />
+            <ElectionCenter next={next} loading={electionsLoading} stateCode={stateCode} stateName={stateName} />
 
             {/* B. Featured race — state's headline race. */}
             <div style={{ marginTop: 20 }}>
@@ -906,7 +911,7 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
               )}
 
               {stateCode && !electionsLoading && (!headlineRace || featuredCandidates.length === 0) && (
-                <FeaturedRaceEmpty stateName={stateName} />
+                <FeaturedRaceEmpty stateName={stateName} race={headlineRace} />
               )}
 
               {stateCode && !electionsLoading && headlineRace && featuredCandidates.length > 0 && (
@@ -928,33 +933,34 @@ function OnTheBallotSection({ citizen, onCandidatePick, onRequestVerify, onState
   );
 }
 
-// Election-center sub-block — text-only "It's election season" with
-// 4 key dates. Uses state-specific dates if present, falls back to
-// just the federal general-election date when not.
-function ElectionCenter({ elections, stateCode, stateName }) {
-  const k = elections?.key_dates || null;
-  const dates = [
-    k?.primary && { label: 'Primary', value: formatBallotDate(k.primary) },
-    k?.general && { label: 'General', value: formatBallotDate(k.general) },
-    k?.voter_registration_deadline_general && {
-      label: 'Register by',
-      value: formatBallotDate(k.voter_registration_deadline_general),
-    },
-    k?.vote_by_mail_request_deadline_general && {
-      label: 'Vote-by-mail',
-      value: formatBallotDate(k.vote_by_mail_request_deadline_general),
-    },
-  ].filter(Boolean);
+// Election-center sub-block: the state's next election and its own
+// deadlines, or a plain line when nothing is ahead yet. Until 2026-12-30
+// it read the 2026 file only and said "It's election season" for good.
+function ElectionCenter({ next, loading, stateCode, stateName }) {
+  const k = next?.view?.key_dates || {};
+  const phase = next?.phase;
+  const dates = next ? [
+    { label: phase === 'general' ? 'Election Day' : 'Primary', key: phase },
+    // Where mail and online deadlines differ, this date is the online one.
+    { label: k[`voter_registration_online_${phase}`] ? 'Register online by' : 'Register by',
+      key: `voter_registration_deadline_${phase}` },
+    { label: 'Vote-by-mail', key: `vote_by_mail_request_deadline_${phase}` },
+  ]
+    .filter((d) => k[d.key] && !isPastDay(k[d.key]))
+    .map((d) => ({ label: d.label, value: formatBallotDate(k[d.key]) })) : [];
 
-  // Federal-cycle fallback when state has no curated dates yet.
-  const fallbackDates = [
-    { label: 'General', value: 'Nov 3, 2026' },
-  ];
-
-  const renderDates = dates.length > 0 ? dates : fallbackDates;
-  const headline = stateCode
-    ? `It's election season in ${stateName}.`
-    : "It's election season.";
+  let headline = "See what's next on your ballot.";
+  let body = "Sign in to see your state's next election dates, or pick a state on the map and open Elections.";
+  if (next) {
+    headline = `Next in ${stateName}: the ${PHASE_NAMES[phase]} on ${formatBallotDate(next.date)}.`;
+    body = 'Track candidates running for federal and state office. Bookmark races, follow candidates, and get notified before key deadlines.';
+  } else if (stateCode && loading) {
+    headline = `Elections in ${stateName}`;
+    body = 'Loading the next dates.';
+  } else if (stateCode) {
+    headline = `No election ahead in ${stateName} on CivicView yet.`;
+    body = "The next dates show here once CivicView has them from the state's election office.";
+  }
 
   return (
     <div
@@ -981,8 +987,7 @@ function ElectionCenter({ elections, stateCode, stateName }) {
         className="cl-body-sm"
         style={{ color: 'var(--cl-text-light)', margin: '0 0 12px' }}
       >
-        Track candidates running for federal and state office. Bookmark
-        races, follow candidates, and get notified before key deadlines.
+        {body}
       </p>
       <div
         style={{
@@ -991,7 +996,7 @@ function ElectionCenter({ elections, stateCode, stateName }) {
           gap: 10,
         }}
       >
-        {renderDates.map((d) => (
+        {dates.map((d) => (
           <div
             key={d.label}
             style={{
@@ -1080,13 +1085,18 @@ function FeaturedRaceVerifyPrompt({ onRequestVerify }) {
   );
 }
 
-// Logged-in-citizen empty state — their state isn't seeded yet.
-function FeaturedRaceEmpty({ stateName }) {
+// Signed-in empty state: a coming race nobody is listed on yet, or no
+// race ahead at all.
+function FeaturedRaceEmpty({ stateName, race }) {
   return (
     <EmptyState
       icon={<Building size={32} color="muted" />}
-      headline={`Election results coming soon for ${stateName || 'your state'}.`}
-      body="We're rolling out 2026 candidate data state by state. Tracked notifications will fire as soon as your races land."
+      headline={race
+        ? `Nobody is listed for ${race.office} yet.`
+        : `No race ahead in ${stateName || 'your state'} yet.`}
+      body={race
+        ? `${race.candidates_note ? `${race.candidates_note} ` : ''}CivicView adds candidates from the state's official list.`
+        : "CivicView adds the next races from the state's official lists."}
       tone="muted"
     />
   );
@@ -2526,6 +2536,7 @@ function Footer({
               { label: 'Child safety',        href: '/child-safety' },
               { label: 'Photo credits',       href: '/photo-credits' },
               { label: 'Contact',             href: '/contact' },
+              { label: 'Running for office?', href: '/running' },
             ]}
           />
         </div>

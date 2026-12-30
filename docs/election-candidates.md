@@ -130,3 +130,28 @@ When a file has only some of a part, it says so at the top level, with the reaso
 `backend/tests/test_ballot_coverage.py` checks the declarations and the Florida line.
 County and city races are not matched to an address yet: the first ones added need a county
 rule in `get_personalized_ballot` before they show on Your Ballot.
+
+## The next cycle
+
+A state's coming elections go in their own file beside `elections.json`, named for the year:
+`backend/app/data/<state>/elections_2027.json` (2026-12-30: Kentucky, Louisiana, Mississippi).
+Same format, `cycle: "2027"`, and race ids like `ky-2027-gov`. Data lint E-18 checks the file.
+
+- **Leave `elections.json` alone when its cycle ends.** Former candidates' pages take their year
+  from its general election date, and its races are what they ran in. The app stops showing a
+  finished cycle by itself.
+- `GET /api/elections/<state>` sends later cycles in `later_elections`. The Elections tab lists
+  them after the current one, the home page shows whichever election is next, and reminders and
+  the dashboard read every file.
+- **Before there is a certified list, a race names the office and nobody.** It needs
+  `office_source_url` (the official page that puts the office on that year's ballot) and
+  `candidates_note` with `candidates_note_source`: one sentence saying when candidates file, written
+  so it stays true after the deadline ("Candidates file from January 4 to February 1, 2027.").
+  "Complete or not shown" still applies: never list only the people who asked for a page.
+- When the certified list is out, fill in the race as described above. Records go in the state's
+  `candidates.json`. A candidate of a later cycle whose campaign ends needs `election_year`, or
+  the page would say 2026.
+- `closed_primary_note` (with `closed_primary_source_url`) replaces the general closed-primary
+  sentence where the state's rule needs its own words. Kentucky's last day to change parties is
+  December 31 of the year before, long before the registration deadline.
+

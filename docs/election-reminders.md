@@ -7,6 +7,10 @@ reminders as soon as its file has reminder dates with official sources,
 so adding a state means adding data in the format below. No code change
 is needed.
 
+A later cycle goes in its own file beside it, `elections_2027.json`, in
+the same format (see "The next cycle" in `docs/election-candidates.md`).
+Reminders read every file a state has.
+
 Every rule here is enforced by data lint E-11 and E-12
 (`cd backend && python3 tests/test_data_lint.py`), and the reminder job
 skips anything that breaks one. A skipped reminder shows, with its
@@ -50,6 +54,12 @@ Every value is a string. `{phase}` is `primary`, `primary_runoff` or
 | `vote_by_mail_request_deadline_{phase}` | `YYYY-MM-DD`, the last day an application for a mail or absentee ballot must be received | 3 days before (may go out a day late) |
 | `early_voting_window_{phase}` | `YYYY-MM-DD to YYYY-MM-DD`, the statewide early in-person voting period | Early voting starts tomorrow, on the day before the first date |
 | `early_voting_optional_{phase}` | free text | none; shown on the ballot only |
+
+The Elections tab also shows, for a primary, the same by-method rows as
+the general election below (`voter_registration_online_primary` and so
+on), the mail ballot dates, `primary_runoff`, and
+`party_change_deadline_primary` ("Change parties by"), which has no
+reminder.
 
 Other keys in `key_dates` (and any key starting with `_`) are not read
 by the reminders. Do not change existing dates without a source.

@@ -35,6 +35,7 @@ from app.routers import (
     pages as pages_router,
     citizen_polls as citizen_polls_router,
     waitlist as waitlist_router,
+    page_requests as page_requests_router,
     activity as activity_router,
     feed as feed_router,
     ai as ai_router,
@@ -224,8 +225,18 @@ async def lifespan(app: FastAPI):
         import asyncio as _retention_asyncio
         from app.services.maintenance import RETENTION_INTERVAL_SECONDS, run_retention_jobs
 
+        from app.services.page_requests import FIRST_SEND_DELAY_SECONDS, send_unsent_page_requests
+
         async def _retention_loop():
+            # Email never goes out on the boot path, so page requests
+            # nobody was told about are sent a minute after boot, then
+            # with each daily run (2026-12-30).
+            await _retention_asyncio.sleep(FIRST_SEND_DELAY_SECONDS)
             while True:
+                try:
+                    await _retention_asyncio.to_thread(send_unsent_page_requests)
+                except Exception:
+                    logger.exception("Unsent candidate page requests: retrying in 24 hours.")
                 await _retention_asyncio.sleep(RETENTION_INTERVAL_SECONDS)
                 try:
                     results = await _retention_asyncio.to_thread(run_retention_jobs)
@@ -583,6 +594,7 @@ app.include_router(pages_router.router, prefix="/api/pages", tags=["Pages — Fe
 # "/api/citizen-polls" — the path parts come from the route decorators.
 app.include_router(citizen_polls_router.router, prefix="/api", tags=["Pages — Citizen Polls"])
 app.include_router(waitlist_router.router, prefix="/api/waitlist", tags=["Pages — Citizen Waitlist"])
+app.include_router(page_requests_router.router, prefix="/api/page-requests", tags=["Pages: candidate page requests"])
 app.include_router(feed_router.router, prefix="/api/feed", tags=["Pages — Home Feed"])
 app.include_router(activity_router.router, prefix="/api/activity", tags=["Pages — Activity Archive"])
 app.include_router(ai_router.router, prefix="/api/ai", tags=["AI"])
@@ -764,6 +776,7 @@ async def root():
             "page_create_event": "POST /api/pages/{official_id}/events",
             "page_delete_event": "DELETE /api/pages/events/{event_id}",
             "citizen_waitlist_signup": "POST /api/waitlist",
+            "candidate_page_request": "POST /api/page-requests",
             "stats_summary": "GET /api/stats/summary",
         },
     }

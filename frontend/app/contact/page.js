@@ -56,6 +56,10 @@ export default function ContactPage() {
         We respond personally to confirm before activating the
         account.
       </p>
+      <p>
+        Running for office and not on CivicView yet?{' '}
+        <Link href="/running">Ask for your page</Link>.
+      </p>
 
       <h3>Privacy or data requests</h3>
       <p>
