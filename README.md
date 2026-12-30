@@ -265,7 +265,7 @@ backend/
       admin.py, appeals.py
       congress.py, federal_officials.py, state_officials.py, local_officials.py
       bills.py, votes.py, eos.py, elections.py, candidates.py
-      notifications.py, address.py, waitlist.py, ai.py, google_civic.py, events.py, states.py
+      notifications.py, address.py, waitlist.py, page_requests.py, ai.py, google_civic.py, events.py, states.py
     services/                 # External-dep abstractions + business logic
       image_storage.py        # R2Storage + LocalDiskStorage
       email_service.py        # PostmarkEmailService + DevEmailService

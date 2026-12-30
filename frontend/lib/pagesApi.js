@@ -1065,6 +1065,26 @@ export async function joinWaitlist({ email, clickedFrom, state, note } = {}) {
   });
 }
 
+// ── Candidate page requests (civicview.app/running, 2026-12-30) ─────
+export async function requestCandidatePage({
+  name, email, office, state, place, election, proofUrl, note, website,
+} = {}) {
+  return request('/api/page-requests', {
+    method: 'POST',
+    body: {
+      name,
+      email,
+      office,
+      state,
+      place: place || null,
+      election: election || null,
+      proof_url: proofUrl,
+      note: note || null,
+      website: website || null,
+    },
+  });
+}
+
 // ── Self-serve account deletion (Task #81) ───────────────────────────
 // Identity-aware wrappers. The frontend's /account/delete page picks
 // the right one based on which session is signed in. Mode is 'soft'

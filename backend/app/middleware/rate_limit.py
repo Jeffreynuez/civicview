@@ -102,11 +102,16 @@ _RESET_RE = re.compile(
 # Brevo email. (audit S9)
 _WAITLIST_RE = re.compile(r"^/api/waitlist/?$")
 
+# "Ask for your page" is anonymous too, and each request emails the
+# administrators (routers/page_requests.py, 2026-12-30).
+_PAGE_REQUEST_RE = re.compile(r"^/api/page-requests/?$")
+
 ENGAGE_LIMIT, ENGAGE_WINDOW = 30, 60.0
 CREATE_LIMIT, CREATE_WINDOW = 10, 600.0
 AI_LIMIT, AI_WINDOW = 40, 600.0
 RESET_LIMIT, RESET_WINDOW = 5, 3600.0
 WAITLIST_LIMIT, WAITLIST_WINDOW = 5, 3600.0
+PAGE_REQUEST_LIMIT, PAGE_REQUEST_WINDOW = 5, 3600.0
 PUSH_LIMIT, PUSH_WINDOW = 60, 600.0
 GUEST_LIMIT, GUEST_WINDOW = 20, 600.0
 PEOPLE_LIMIT, PEOPLE_WINDOW = 120, 600.0
@@ -153,6 +158,8 @@ class EngagementRateLimitMiddleware(BaseHTTPMiddleware):
             scope, limit, window = "reset", RESET_LIMIT, RESET_WINDOW
         elif _WAITLIST_RE.match(path):
             scope, limit, window = "waitlist", WAITLIST_LIMIT, WAITLIST_WINDOW
+        elif _PAGE_REQUEST_RE.match(path):
+            scope, limit, window = "page_request", PAGE_REQUEST_LIMIT, PAGE_REQUEST_WINDOW
         elif _CREATE_RE.match(path):
             scope, limit, window = "create", CREATE_LIMIT, CREATE_WINDOW
         elif _PUSH_RE.match(path):
@@ -186,6 +193,8 @@ class EngagementRateLimitMiddleware(BaseHTTPMiddleware):
                     if scope == "reset"
                     else "Too many signups from this connection. Try again in an hour."
                     if scope == "waitlist"
+                    else "Too many requests from this connection. Try again in an hour."
+                    if scope == "page_request"
                     else "You\u2019re doing that too fast \u2014 wait a moment and try again."
                 ),
             )

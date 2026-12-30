@@ -101,10 +101,12 @@ def notification_send(
     subject: str,
     html_body: str,
     text_body: Optional[str] = None,
+    reply_to: Optional[str] = None,
 ) -> bool:
     """Send a single email via Resend. Returns True on 2xx, False
     otherwise (logged). Synchronous — call from a BackgroundTask or
-    accept the latency cost."""
+    accept the latency cost. reply_to: where a reply goes, when that is
+    not the sender (2026-12-30)."""
     api_key = (os.getenv("RESEND_API_KEY") or "").strip()
     if not api_key:
         logger.info("notification_send: RESEND_API_KEY not set — no-op.")
@@ -118,6 +120,8 @@ def notification_send(
     }
     if text_body:
         payload["text"] = text_body
+    if reply_to:
+        payload["reply_to"] = reply_to
     try:
         # Short timeout — we're already inside a background task and
         # don't want a slow provider to pile up tasks during a
@@ -505,3 +509,100 @@ def notify_account_suspended(
     sent = notification_send(to=email, subject=subject, html_body=html_body, text_body=text_body)
     logger.info("Suspension email to %s sent=%s", mask_email(email), sent)
     return sent
+
+
+def notify_page_request(
+    *,
+    name: str,
+    email: str,
+    office: str,
+    state: str,
+    place: Optional[str],
+    election: Optional[str],
+    proof_url: str,
+    note: Optional[str],
+) -> bool:
+    """Email every admin that a candidate asked for a page (2026-12-30).
+
+    A reply goes to the candidate. True when at least one admin's email
+    was accepted, so the caller can mark the request as delivered.
+
+    REPORT_NOTIFICATIONS_ENABLED doesn't apply: it silences reports,
+    which also wait in the queue on /admin. A page request has no queue,
+    so this email is how anyone finds out about it.
+    """
+    recipients = _admin_emails()
+    if not recipients:
+        logger.warning("notify_page_request: ADMIN_EMAILS is empty, so nobody was told.")
+        return False
+
+    # One line each: the subject is a header, and the text version
+    # should not be able to fake a second field.
+    def one_line(value: Optional[str]) -> str:
+        return " ".join((value or "").split())
+
+    where = ", ".join(p for p in (one_line(place), state) if p)
+    rows = [
+        ("Name", one_line(name)),
+        ("Email", one_line(email)),
+        ("Office", one_line(office)),
+        ("Where", where),
+        ("Election", one_line(election) or "Not given"),
+        ("Link", one_line(proof_url)),
+    ]
+    subject = f"[CivicView] Page request: {one_line(office)}, {where}"[:180]
+    intro = "Someone running for office asked for a CivicView page. Reply to this email to answer them."
+    steps = [
+        "Check the name against the official candidate list for that race. The link above is theirs, so open it with care.",
+        "Add the whole race, with every candidate on that list, not only this one.",
+        "Then create the account and send them their sign-in.",
+    ]
+    note_text = (note or "").strip()
+
+    rows_html = "".join(
+        '<tr><td style="padding:4px 14px 4px 0;color:#666;vertical-align:top;">'
+        f'{label}</td><td style="padding:4px 0;">{_html.escape(value)}</td></tr>'
+        for label, value in rows
+    )
+    note_html = (
+        '<p style="margin:12px 0 0;white-space:pre-wrap;"><strong>Their note:</strong> '
+        f'{_html.escape(note_text)}</p>' if note_text else ""
+    )
+    steps_html = "".join(f'<li style="margin-bottom:4px;">{s}</li>' for s in steps)
+    html_body = f"""\
+<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;
+            color:#222;max-width:560px;line-height:1.5;">
+  <h2 style="margin:0 0 6px;font-size:18px;">New candidate page request</h2>
+  <p style="margin:0 0 14px;color:#555;font-size:14px;">{intro}</p>
+  <div style="background:#f4f4f6;border:1px solid #e1e1e6;border-radius:8px;
+              padding:12px 14px;font-size:14px;">
+    <table style="border-collapse:collapse;font-size:14px;">{rows_html}</table>
+    {note_html}
+  </div>
+  <p style="margin:18px 0 6px;font-weight:600;">What to do</p>
+  <ol style="margin:0;padding-left:20px;font-size:14px;">{steps_html}</ol>
+  <hr style="margin:24px 0;border:0;border-top:1px solid #e1e1e6;" />
+  <p style="font-size:12px;color:#888;margin:0;">
+    Sent because your email is on the ADMIN_EMAILS allowlist.
+  </p>
+</div>
+"""
+    text_body = (
+        "New candidate page request\n\n"
+        f"{intro}\n\n"
+        + "".join(f"{label}: {value}\n" for label, value in rows)
+        + (f"\nTheir note:\n{note_text}\n" if note_text else "")
+        + "\nWhat to do\n"
+        + "".join(f"{i}. {s}\n" for i, s in enumerate(steps, 1))
+    )
+
+    delivered = False
+    for addr in recipients:
+        ok = notification_send(
+            to=addr, subject=subject, html_body=html_body, text_body=text_body,
+            reply_to=one_line(email),
+        )
+        if ok:
+            delivered = True
+            logger.info("notify_page_request: sent to %s.", mask_email(addr))
+    return delivered

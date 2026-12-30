@@ -2526,6 +2526,7 @@ function Footer({
               { label: 'Child safety',        href: '/child-safety' },
               { label: 'Photo credits',       href: '/photo-credits' },
               { label: 'Contact',             href: '/contact' },
+              { label: 'Running for office?', href: '/running' },
             ]}
           />
         </div>

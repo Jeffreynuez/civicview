@@ -43,7 +43,7 @@ function Mail({ subject }) {
 
 export default function PrivacyPage() {
   return (
-    <LegalPageLayout title="Privacy policy" eyebrow="Your data on CivicView" lastUpdated="December 29, 2026">
+    <LegalPageLayout title="Privacy policy" eyebrow="Your data on CivicView" lastUpdated="December 30, 2026">
       <p>
         This policy explains what CivicView collects, why, who can see it,
         who else receives it, how long we keep it, and what you can do
@@ -146,6 +146,7 @@ export default function PrivacyPage() {
         <li><strong>What you publish.</strong> Posts, polls, events and images, and the comments, likes and votes you make as the official or candidate. All of it is public, and it stays on the page as a public record (see <a href="#deleting">Deleting your account</a>). Edited or deleted posts keep their original text, hidden, for moderation review.</li>
         <li><strong>Images.</strong> We remove hidden details such as location from the images you upload before storing them. Images taken out of a post may stay in storage.</li>
         <li><strong>Claim requests.</strong> If you ask to claim a page, we keep your email, state and the details you send us (such as your name and your connection to the official), and add your email and state to our Brevo mailing list like a waitlist sign-up.</li>
+        <li><strong>Candidate page requests.</strong> If you&apos;re running for office and ask for a page, we keep what you put in the form (your name, email, office, state, place, election date, link and note) and email it to our administrators. We don&apos;t add you to a mailing list.</li>
       </ul>
 
       <h3>Former officials and candidates</h3>
@@ -301,7 +302,7 @@ export default function PrivacyPage() {
         <li><strong>Cloudflare:</strong> sits in front of our server to block attacks and speed it up. It handles the traffic to our server, including its contents, and briefly caches public responses. Cloudflare R2 stores images uploaded by officials and candidates.</li>
         <li><strong>Anthropic (Claude AI):</strong> receives the text of comments, polls (question and options) and the posts and polls of officials and candidates, to screen them for safety and tag their topic and tone; posts when someone asks for a summary; what you type into an AI search box, with the items being searched (for comment search, that includes commenters&apos; display names and short excerpts); and public bills, votes, executive orders and ballot measures to summarize. It doesn&apos;t receive your email, address, verification or votes. Under its commercial terms, Anthropic doesn&apos;t use this content to train its models.</li>
         <li><strong>Postmark:</strong> sends our account emails (password resets and changes, sign-in help, lockout alerts with the IP address), the weekly digest, election reminder emails you turn on and notices about former officials&apos; and candidates&apos; pages.</li>
-        <li><strong>Resend:</strong> emails our administrators about new reports (the content, the reason and the reporter&apos;s display name) and appeals (the appellant&apos;s name, email and reasons), and emails you our decision on your appeal.</li>
+        <li><strong>Resend:</strong> emails our administrators about new reports (the content, the reason and the reporter&apos;s display name), appeals (the appellant&apos;s name, email and reasons) and candidate page requests (what&apos;s in the form), and emails you our decision on your appeal.</li>
         <li><strong>Brevo:</strong> our waitlist mailing list (email, state and the button used).</li>
         <li><strong>ID.me:</strong> identity verification, once it opens.</li>
         <li><strong>U.S. Census Geocoder, OpenStreetMap Nominatim and Google Civic Information:</strong> addresses you look up, to find their districts.</li>
@@ -371,6 +372,7 @@ export default function PrivacyPage() {
         <li><strong>Web push subscriptions:</strong> until you turn push off, block CivicView&apos;s notifications in that browser, the push service says the subscription no longer exists, or you delete your citizen account.</li>
         <li><strong>Bill status records:</strong> the latest action we saw on each tracked federal bill, and the updates we found, are public information about the bill and are kept while anyone tracks it. The record of which updates we sent you is deleted with your account.</li>
         <li><strong>Waitlist entries:</strong> until you ask us to remove them, and on Brevo until you unsubscribe or ask us.</li>
+        <li><strong>Candidate page requests:</strong> one year, then our daily cleanup deletes them.</li>
         <li><strong>Verification records:</strong> the one-way hashes and date described above, kept to avoid paying to verify the same person twice.</li>
         <li><strong>Pages of officials and candidates, and records of their changes:</strong> kept as a public record. Former pages are archived, not deleted.</li>
         <li><strong>Logs:</strong> for the limited time our hosting providers keep them.</li>

@@ -29,6 +29,7 @@ def _jobs():
     module can load before the models."""
     from app.services.account_deletion import purge_expired_accounts, purge_orphaned_account_rows
     from app.services.login_attempts import purge_old_login_attempts
+    from app.services.page_requests import purge_old_page_requests
     from app.services.password_reset import purge_expired_password_reset_tokens
 
     return [
@@ -40,6 +41,10 @@ def _jobs():
         ("orphaned account row sweep", purge_orphaned_account_rows),
         # Audit P5: login attempts (IP and user agent) kept 90 days.
         ("login attempt retention purge", purge_old_login_attempts),
+        # Candidate page requests older than a year (2026-12-30). Sending
+        # the ones whose email failed is not done here: this list also
+        # runs at boot (see the retention loop in main.py).
+        ("candidate page request retention purge", purge_old_page_requests),
         # The former officials and candidates pass (2026-10-15) ran here
         # until 2026-10-16, so it ran synchronously at boot. It sends
         # notices and email, so it now has its own loop in main.py, off
