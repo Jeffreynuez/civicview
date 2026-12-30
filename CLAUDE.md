@@ -347,6 +347,17 @@ or poll and whoever wrote the comment; each can bring in other citizens.
   default), Where I commented (listed there, never found by name) or Off.
 - A side sees its own requests (with what the asker wrote on that post),
   guests and seat count, never the other side's; readers see none of it.
+- **Everyone can see who is in it** (Jeffrey, 2026-12-29): `people`, the
+  two sides and then the guests, also one who has joined but not replied.
+  The app shows the line once there is a guest. Whoever asks or is invited
+  is told their name will be listed before they join; keep that wording
+  with it. A request or invitation still waiting is never in it.
+- **The Conversations page** (2026-12-29): `GET /api/conversations/mine`,
+  one signed-in account at a time: invitations, requests for its side,
+  its conversations and what it asked for. A tab on the citizen dashboard
+  (with how many are waiting) and a card on an official's or a
+  candidate's page Dashboard. It is built with the same `describe_all` as
+  the comments, so it can't offer something the conversation doesn't.
 - **No messages** on a request or an invitation. CivicView has no private
   messages. No replies to replies, and no officials as guests.
 - One request per person per conversation, one invitation per person from
@@ -359,6 +370,7 @@ or poll and whoever wrote the comment; each can bring in other citizens.
   moderation takes its conversation with it.
 - **Off switch:** `GUEST_REPLIES_ENABLED=false` in Render (unset = on).
 - App: `components/polls/ConversationGuests.js` (end of the replies),
+  `ConversationsPanel.js` (the Conversations page),
   `GuestInviteNotice.js` (Join in the bell), `lib/replyText.js` (wording).
   Tests: `tests/test_guest_replies.py`, `tests/test_reply_conversations.py`.
 

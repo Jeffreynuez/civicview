@@ -14,13 +14,16 @@
  *     who to invite: people who commented here, one line each, a search
  *     by name, and a link to send anyone else (2026-12-29).
  *
+ * WhoIsIn, above the replies, names everyone in it for any reader, so
+ * people are told their name will be listed before they join.
+ *
  * Everything shown comes from the comment's `conversation` (backend
  * services/conversations.py describe()); every change answers with the
  * new one, handed up through onChange. This file decides nothing about
  * who may do what.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { conversationAction, fetchPeopleToInvite } from '../../lib/pagesApi';
 import { conversationUrl } from '../../lib/deepLinks';
 import { PostingAsPicker } from '../IdentityPicker';
@@ -37,6 +40,29 @@ export function guestHow(guest) {
 function namesLine(names) {
   if (names.length <= 1) return names.join('');
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Everyone in a conversation (2026-12-29): its two sides, then its
+ * guests, the ones who have not replied yet included. plain leaves the
+ * names as text, for use inside a link.
+ */
+export function WhoIsIn({ people = [], plain = false }) {
+  const names = (list) => list.map((p, i) => (
+    <Fragment key={`${p.kind}-${p.citizen_id || p.name}`}>
+      {i > 0 && (i === list.length - 1 ? ' and ' : ', ')}
+      <CitizenName className="convo-who__name" citizenId={plain ? null : p.citizen_id} name={p.name || 'Citizen'} />
+    </Fragment>
+  ));
+  const sides = people.filter((p) => !p.guest);
+  const guests = people.filter((p) => p.guest);
+  if (people.length === 0) return null;
+  return (
+    <div className="convo-who">
+      In this conversation: {names(sides)}.
+      {guests.length > 0 && <> {guests.length === 1 ? 'Guest' : 'Guests'}: {names(guests)}.</>}
+    </div>
+  );
 }
 
 /** True when the block shows even while the replies are folded away. */
@@ -103,7 +129,7 @@ export default function ConversationGuests({
     );
   } else if (c.my_state === 'invited') {
     strip = (
-      <Strip text={<><b>{c.my_by || 'Someone'} invited you to this conversation.</b> Everyone can read what you write.</>}>
+      <Strip text={<><b>{c.my_by || 'Someone'} invited you to this conversation.</b> If you join, your name is listed in it, and everyone can read what you write.</>}>
         <button type="button" className="convo-btn is-primary" disabled={busy} onClick={() => act('join')}>Join</button>
         <button type="button" className="convo-btn" disabled={busy} onClick={() => act('decline')}>No thanks</button>
       </Strip>
@@ -129,7 +155,7 @@ export default function ConversationGuests({
     const talking = <b>{namesLine(c.talking)} are talking.</b>;
     if (confirming && c.ask === 'yes') {
       strip = (
-        <Strip text="Asking shows your name to both sides, and nothing else. If one of them says yes, you can reply here.">
+        <Strip text="Asking shows your name to both sides, and nothing else. If one of them says yes, your name is listed in the conversation for everyone, and you can reply here.">
           <button
             type="button"
             className="convo-btn is-primary"

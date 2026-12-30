@@ -33,6 +33,9 @@ a citizen's poll about an official, so every role is treated alike.
   13. Name search (2026-12-29): finds people with something public
       anywhere, never someone who has not posted; the three choices in
       the invitations setting; a side sees what an asker wrote there.
+  14. Who is in a conversation, for any reader (2026-12-29), and the
+      Conversations page: each account sees its own invitations,
+      requests and conversations, and nobody else's.
 """
 import json
 import os
@@ -246,7 +249,7 @@ def main() -> int:
             check(f"3 {label}: the owner's side has its own seats", r.status_code == 200
                   and r.json()["hosting"][0]["seats_used"] == 1, r.text)
             me, _ = seen(url, H(gus), top)
-            shapes.append(json.dumps({**me["conversation"], "talking": None}, sort_keys=True))
+            shapes.append(json.dumps({**me["conversation"], "talking": None, "people": None}, sort_keys=True))
             first.setdefault(surface, (url, top, cal, dee, eli, fay))
         check("3 the same answer to an outsider on all three", len(set(shapes)) == 1, shapes)
 
@@ -713,6 +716,124 @@ def main() -> int:
         check("13 a crowd: 50 at a time, and how many there are", len(here) == 50 and data["total"] == 61
               and here[0] == "Many 59", (len(here), data["total"], here[:2]))
         check("13 a search reaches the ones past the 50", find("many 03")[0] == ["Many 03"])
+
+        # ── 14. who is in it, and the Conversations page ─────────────
+        rep14 = fh.make_rep(db, "tst-off-mine", "Mia Office", "mia@example.org")
+        cand14 = fh.make_candidate(db, "tst-cand-mine", "Cy Runs", "cy@example.org")
+        M, CY = fh.rep_headers(rep14), fh.candidate_headers(cand14)
+        wes, xan, yas, vic, uri = (person(n) for n in ("Wes Writes", "Xan Guest", "Yas Asks", "Vic Outside", "Uri Polls"))
+        W, X, Y, V, U = (H(p) for p in (wes, xan, yas, vic, uri))
+
+        def mine(headers, who="citizen", **q):
+            r = c.get("/api/conversations/mine", params={"as_identity": who, **q}, headers=headers)
+            return r.json() if r.status_code == 200 else r.status_code
+
+        post14 = rep_post(rep14, "New bus route on Elm Street")
+        url14 = f"/api/pages/posts/{post14.id}/comments"
+        top14 = say(url14, W, "Does it stop at the library?").json()["id"]
+        check("14 a comment nobody answered is not a conversation", mine(W)["conversations"] == []
+              and seen(url14, None, top14)[0]["conversation"]["people"] == [])
+        say(url14, M, "Yes, twice an hour", top14)
+        check("14 once answered, it is on both sides' pages",
+              [i["comment_id"] for i in mine(W)["conversations"]] == [top14]
+              and [i["comment_id"] for i in mine(M, "rep")["conversations"]] == [top14]
+              and mine(V)["conversations"] == [], mine(W))
+        got = mine(W)["conversations"][0]
+        check("14 with the post, the comment and the last reply", got["about"] == "New bus route on Elm Street"
+              and got["comment"] == "Does it stop at the library?" and got["reply_count"] == 1
+              and got["last_name"] == "Mia Office" and got["last_words"] == "Yes, twice an hour"
+              and got["post_id"] == post14.id and got["official_id"] == rep14.official_id, got)
+        say(url14, X, "I ride it every day")
+        do("post", top14, "invite", W, citizen_id=xan.id)
+        do("post", top14, "ask", Y)
+        x = mine(X)
+        check("14 an invitation waits on the page of the person invited", x["waiting"] == 1
+              and [(i["comment_id"], i["conversation"]["my_by"]) for i in x["invitations"]] == [(top14, "Wes Writes")]
+              and x["conversations"] == [] and x["requests"] == [], x)
+        for who, h, kind in (("the commenter", W, "citizen"), ("the official", M, "rep")):
+            got = mine(h, kind)
+            check(f"14 a request waits on {who}'s", got["waiting"] == 1 and [i["comment_id"] for i in got["requests"]]
+                  == [top14] and got["invitations"] == [] and got["asked"] == [], got)
+        check("14 the person who asked sees their own request", [i["comment_id"] for i in mine(Y)["asked"]] == [top14]
+              and mine(Y)["waiting"] == 0)
+        people = seen(url14, None, top14)[0]["conversation"]["people"]
+        check("14 a pending invitation or request is not shown to readers",
+              [p["name"] for p in people] == ["Wes Writes", "Mia Office"], people)
+        do("post", top14, "join", X)
+        people = seen(url14, None, top14)[0]["conversation"]["people"]
+        check("14 a guest who has not replied yet is listed, for anyone", [(p["name"], p["guest"]) for p in people]
+              == [("Wes Writes", False), ("Mia Office", False), ("Xan Guest", True)]
+              and people[1]["citizen_id"] is None and people[2]["citizen_id"] == xan.id, people)
+        check("14 and has the conversation on their page", [i["comment_id"] for i in mine(X)["conversations"]] == [top14]
+              and mine(X)["invitations"] == [] and mine(X)["waiting"] == 0)
+        gid = seen(url14, M, top14)[0]["conversation"]["hosting"][0]["requests"][0]["id"]
+        do("post", top14, f"guests/{gid}/not-now", M)
+        check("14 Not now takes it off that side's page only", mine(M, "rep")["waiting"] == 0
+              and mine(W)["waiting"] == 1 and len(mine(Y)["asked"]) == 1)
+        say(url14, X, "The 8:15 is full", top14)
+        do("post", top14, "leave", X)
+        check("14 after leaving it is on neither the page nor the list, though the reply stays",
+              mine(X)["conversations"] == [] and "Xan Guest" not in
+              [p["name"] for p in seen(url14, None, top14)[0]["conversation"]["people"]]
+              and any(q["citizen_id"] == xan.id for q in seen(url14, None, top14)[1]))
+
+        # A candidate's post, a poll with no page, and the newest first.
+        cpost14 = Post(official_id=cand14.candidate_id, author_candidate_id=cand14.id, body="My plan for parks",
+                       created_at=now)
+        db.add(cpost14)
+        db.commit()
+        curl14 = f"/api/pages/posts/{cpost14.id}/comments"
+        ctop14 = say(curl14, W, "Which park first?").json()["id"]
+        say(curl14, CY, "Riverside", ctop14)
+        poll14 = poll_about(None, uri)
+        purl14 = f"/api/citizen-polls/{poll14.id}/comments"
+        ptop14 = say(purl14, W, "Only in summer").json()["id"]
+        say(purl14, U, "Fair point", ptop14)
+        stamp = {("post", ctop14): 1, ("poll", ptop14): 2}
+        for (surface, cid), hours in stamp.items():
+            model = PostComment if surface == "post" else PollComment
+            db.query(model).filter(model.parent_comment_id == cid).update({"created_at": now + timedelta(hours=hours)})
+        db.commit()
+        got = mine(W)["conversations"]
+        check("14 posts and polls together, newest reply first", [(i["surface"], i["comment_id"]) for i in got]
+              == [("poll", ptop14), ("post", ctop14), ("post", top14)], got)
+        check("14 a poll with no page has none", got[0]["official_id"] is None and got[0]["poll_id"] == poll14.id
+              and got[0]["about"] == "Open the library on Sundays?")
+        check("14 the candidate and the poll's creator have theirs",
+              [i["comment_id"] for i in mine(CY, "candidate")["conversations"]] == [ctop14]
+              and [(i["surface"], i["comment_id"]) for i in mine(U)["conversations"]] == [("poll", ptop14)])
+        check("14 signed in as two accounts, each has its own page",
+              [i["comment_id"] for i in mine(fh.both(U, M), "rep")["conversations"]] == [top14]
+              and [i["comment_id"] for i in mine(fh.both(U, M))["conversations"]] == [ptop14])
+        check("14 an account you are not signed in to is a 401", mine(W, "rep") == 401 and mine({}) == 401)
+        r = c.get("/api/conversations/mine", headers=W)
+        check("14 and it is never cached", "no-store" in r.headers.get("cache-control", ""), dict(r.headers))
+
+        db.get(Poll, poll14.id).archived_at, db.get(Poll, poll14.id).archived_reason = now, "admin_hidden"
+        db.get(Post, cpost14.id).deleted_at = now
+        db.commit()
+        check("14 a post or poll that was taken down takes its conversations off the page",
+              [i["comment_id"] for i in mine(W)["conversations"]] == [top14])
+        os.environ["GUEST_REPLIES_ENABLED"] = "false"
+        try:
+            off = mine(W)
+            check("14 off: the conversations stay, with nothing about guests", off["waiting"] == 0
+                  and off["requests"] == [] and [i["comment_id"] for i in off["conversations"]] == [top14]
+                  and all(not p["guest"] for p in off["conversations"][0]["conversation"]["people"]), off)
+        finally:
+            os.environ.pop("GUEST_REPLIES_ENABLED", None)
+        for i in range(23):
+            t = PostComment(post_id=post14.id, citizen_id=vic.id, citizen_display_name="Vic Outside", body=f"Question {i}")
+            db.add(t)
+            db.commit()
+            db.add(PostComment(post_id=post14.id, author_rep_id=rep14.id, citizen_display_name="Mia Office",
+                               body=f"Answer {i}", parent_comment_id=t.id, created_at=now + timedelta(minutes=i)))
+        db.commit()
+        one = mine(V)
+        two = mine(V, offset=one["next_offset"])
+        words = [i["last_words"] for i in one["conversations"] + two["conversations"]]
+        check("14 twenty at a time, none twice and none missed", len(one["conversations"]) == 20
+              and two["next_offset"] is None and words == [f"Answer {i}" for i in range(22, -1, -1)], words)
 
     db.close()
     return check.exit_code()

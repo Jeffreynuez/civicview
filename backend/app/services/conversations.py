@@ -56,7 +56,7 @@ from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists, func, or_
+from sqlalchemy import and_, case, exists, func, not_, or_
 from sqlalchemy.orm import aliased
 
 from app.models.pages import (
@@ -367,24 +367,31 @@ def _guests_by_parent(db, surface: str, parent_ids: list) -> dict:
 
 def describe(db, container, parents: list, replies_by_parent: dict, *,
              citizen=None, rep=None, candidate=None) -> tuple:
-    """For the comments of one post or poll, what this viewer can do in
-    each conversation, and how each guest got in. Returns
+    """describe_all for the comments of one post or poll."""
+    return describe_all(db, [(container, p) for p in parents], replies_by_parent,
+                        citizen=citizen, rep=rep, candidate=candidate)
+
+
+def describe_all(db, talks: list, replies_by_parent: dict, *,
+                 citizen=None, rep=None, candidate=None) -> tuple:
+    """What this viewer can do in each conversation, who is in it, and
+    how each guest got in. talks: (post or poll, comment) pairs, all on
+    posts or all on polls. Returns
       ({comment id: conversation dict}, {(comment id, citizen id): label})
-    A side sees its own requests, invitations and seat count and never
-    the other side's; everyone else sees none of them."""
-    if not parents:
+    Everyone sees who is in a conversation (2026-12-29). A side sees its
+    own requests, invitations and seat count and never the other side's;
+    everyone else sees none of them."""
+    if not talks:
         return {}, {}
-    asking: list = []  # the requests shown, for the asker's own comment
+    asking: dict = {}  # the requests shown, for the asker's own comment
     now = datetime.utcnow()
-    surface = surface_of(parents[0])
-    guests = _guests_by_parent(db, surface, [p.id for p in parents])
+    surface = surface_of(talks[0][1])
+    guests = _guests_by_parent(db, surface, [p.id for _c, p in talks])
     everyone = [g for rows in guests.values() for g in rows]
     names = _names(db, {ref for g in everyone for ref in (
         ("citizen", g.citizen_id), (g.let_in_by_kind, g.let_in_by_id), (g.invited_by_kind, g.invited_by_id))})
-    usable = _usable_citizens(db, {g.citizen_id for g in everyone if g.status == ASKED})
+    usable = _usable_citizens(db, {g.citizen_id for g in everyone if g.status in (ASKED, IN)})
 
-    page_id = page_id_of(container)
-    page_open = page_lifecycle.page_engagement_refusal(db, page_id) is None
     identities = []
     for kind, account in (("citizen", citizen), ("rep", rep), ("candidate", candidate)):
         if account is None:
@@ -393,9 +400,10 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
         identities.append((kind, account, not ended))
 
     conversations, labels = {}, {}
-    for parent in parents:
+    for container, parent in talks:
         rows = guests[parent.id]
         replies = replies_by_parent.get(parent.id, [])
+        page_open = page_lifecycle.page_engagement_refusal(db, page_id_of(container)) is None
         is_open = page_open and closed_reason(db, container, parent, replies) is None
         for g in rows:
             if g.joined_at is not None:
@@ -425,7 +433,7 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
                 for g in _requests_waiting(rows, now)
                 if is_open and not _passed(g, side) and g.citizen_id in usable
             ]
-            asking.extend(requests)
+            asking.setdefault((parent.post_id if surface == POST else parent.poll_id), (parent, []))[1].extend(requests)
             hosting.append({
                 "as_identity": kind,
                 "side": side,
@@ -474,6 +482,7 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
             "can_reply_as": can_reply_as,
             "open": is_open,
             "talking": talking,
+            "people": _who_is_in(container, parent, replies, rows, names, usable),
             "seats_per_side": SEATS_PER_SIDE,
             "ask": ask,
             "my_state": my_state,
@@ -481,11 +490,161 @@ def describe(db, container, parents: list, replies_by_parent: dict, *,
             "my_by": my_by,
             "hosting": hosting,
         }
-    if asking:
-        words = _newest_comments(db, parents[0], {a["citizen_id"] for a in asking})
-        for a in asking:
-            a["comment"] = words.get(a["citizen_id"])
+    for parent, requests in asking.values():
+        words = _newest_comments(db, parent, {q["citizen_id"] for q in requests}) if requests else {}
+        for q in requests:
+            q["comment"] = words.get(q["citizen_id"])
     return conversations, labels
+
+
+def _who_is_in(container, parent, replies, rows, names: dict, usable: set) -> list:
+    """Everyone in a conversation that has started, for anyone to see:
+    the two sides (whoever on them has spoken), then the guests in the
+    order they joined, whether or not they have replied yet. People are
+    told this before they join. Someone who left, was removed or is
+    suspended is not listed; what they wrote keeps its label."""
+    if parent.deleted_at is not None:
+        return []
+    voices = _owner_voices(container, parent, replies)
+    guests = sorted((g for g in rows if g.status == IN and g.citizen_id in usable), key=lambda g: (g.joined_at, g.id)) \
+        if guests_enabled() else []
+    if not voices and not guests:
+        return []
+    out, seen = [], set()
+    for row in [parent] + voices:
+        who = author_of(row)
+        if who and who not in seen:
+            seen.add(who)
+            out.append({"kind": who[0], "citizen_id": who[1] if who[0] == "citizen" else None,
+                        "name": row.citizen_display_name, "guest": False})
+    for g in guests:
+        out.append({"kind": "citizen", "citizen_id": g.citizen_id,
+                    "name": names.get(("citizen", g.citizen_id)), "guest": True})
+    return out
+
+
+# ── One person's conversations ───────────────────────────────────────
+
+MINE_PAGE = 20
+MINE_MAX = 400  # per surface: the newest ones, more than anyone scrolls to
+
+
+def _words(text: Optional[str], n: int = 140) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def conversations_of(db, kind: str, account, *, offset: int = 0, limit: int = MINE_PAGE) -> dict:
+    """The Conversations page (2026-12-29) for one signed-in account:
+      invitations    waiting for this citizen's answer
+      requests       conversations this account is a side of, with people
+                     waiting to join
+      asked          this citizen's own requests, still waiting
+      conversations  the ones it is in, newest reply first
+    The first three are whole; conversations comes a page at a time. All
+    of it is worked out by describe_all, so this page can never offer
+    something the conversation itself would not."""
+    page_id = None if kind == "citizen" else (account.official_id if kind == "rep" else account.candidate_id)
+    since = datetime.utcnow() - timedelta(days=LAPSE_DAYS)
+    on = guests_enabled()
+    waiting: dict = {}  # surface -> comment ids: invited, asked, or with requests for this side
+    recent: list = []  # (last reply at, surface, comment id)
+    for surface, (model, column) in SURFACES.items():
+        author = {"citizen": model.citizen_id, "rep": model.author_rep_id, "candidate": model.author_candidate_id}[kind]
+        box = Post if surface == POST else Poll
+        in_box = (model.post_id == Post.id) if surface == POST else (model.poll_id == Poll.id)
+        visible = Post.deleted_at.is_(None) if surface == POST else _poll_is_public()
+        mine = author == account.id
+
+        reply = aliased(model)
+        by_me = {"citizen": reply.citizen_id, "rep": reply.author_rep_id,
+                 "candidate": reply.author_candidate_id}[kind] == account.id
+        i_replied = func.max(case((by_me, 1), else_=0)) == 1
+        others_replied = func.max(case((by_me, 0), else_=1)) == 1
+        q = (
+            db.query(model.id, func.max(reply.created_at))
+            .join(box, in_box)
+            .join(reply, and_(reply.parent_comment_id == model.id, reply.deleted_at.is_(None)))
+            .filter(visible, model.deleted_at.is_(None), model.parent_comment_id.is_(None))
+        )
+        in_it = or_(and_(func.max(case((mine, 1), else_=0)) == 1, others_replied),
+                    and_(func.max(case((mine, 1), else_=0)) == 0, i_replied))
+        if kind == "citizen":
+            place = aliased(ConversationGuest)
+            q = q.outerjoin(place, and_(getattr(place, column.key) == model.id, place.citizen_id == account.id))
+            guest_now = func.max(case((place.status == IN, 1), else_=0)) == 1
+            guest_before = func.max(case((and_(place.joined_at.isnot(None), place.status != IN), 1), else_=0)) == 1
+            in_it = or_(guest_now, and_(in_it, not_(guest_before)))
+        rows = q.group_by(model.id).having(in_it).order_by(func.max(reply.created_at).desc()).limit(MINE_MAX)
+        recent += [(at, surface, cid) for cid, at in rows]
+
+        ids: set = set()
+        if on:
+            alive = ConversationGuest.status_at > since
+            if kind == "citizen":
+                ids |= {i for (i,) in db.query(column).filter(
+                    column.isnot(None), ConversationGuest.citizen_id == account.id, alive,
+                    ConversationGuest.status.in_((ASKED, INVITED)))}
+            sides = [mine]
+            if surface == POST:
+                sides += [Post.official_id == page_id] if page_id else []
+            else:
+                sides += [Poll.target_official_id == page_id] if page_id else [Poll.author_citizen_id == account.id]
+            ids |= {i for (i,) in (
+                db.query(column).join(model, model.id == column).join(box, in_box)
+                .filter(ConversationGuest.status == ASKED, alive, or_(*sides))
+                .distinct().limit(MINE_MAX)
+            )}
+        waiting[surface] = ids
+
+    recent.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
+    page = recent[offset:offset + limit]
+    items: dict = {}
+    for surface, (model, _column) in SURFACES.items():
+        ids = waiting[surface] | {cid for _at, at_surface, cid in page if at_surface == surface}
+        if not ids:
+            continue
+        parents = db.query(model).filter(model.id.in_(ids), model.deleted_at.is_(None)).all()
+        box = Post if surface == POST else Poll
+        box_id = (lambda p: p.post_id) if surface == POST else (lambda p: p.poll_id)
+        visible = Post.deleted_at.is_(None) if surface == POST else _poll_is_public()
+        boxes = {b.id: b for b in db.query(box).filter(box.id.in_({box_id(p) for p in parents}), visible)}
+        talks = [(boxes[box_id(p)], p) for p in parents if box_id(p) in boxes]
+        replies: dict = {}
+        for r in db.query(model).filter(model.parent_comment_id.in_(ids), model.deleted_at.is_(None)).order_by(model.id):
+            replies.setdefault(r.parent_comment_id, []).append(r)
+        info, _labels = describe_all(db, talks, replies, **{kind: account})
+        for container, p in talks:
+            said = replies.get(p.id, [])
+            last = said[-1] if said else None
+            items[(surface, p.id)] = {
+                "surface": surface,
+                "comment_id": p.id,
+                "official_id": page_id_of(container),
+                "post_id": p.post_id if surface == POST else None,
+                "poll_id": p.poll_id if surface == POLL else None,
+                "about": _words(container.body if surface == POST else container.question, 90),
+                "comment_name": p.citizen_display_name,
+                "comment": _words(p.body),
+                "reply_count": len(said),
+                "last_name": last.citizen_display_name if last else None,
+                "last_words": _words(last.body) if last else None,
+                "last_at": last.created_at if last else None,
+                "conversation": info[p.id],
+            }
+
+    newest_first = sorted(items.values(), key=lambda i: (i["last_at"] or since, i["comment_id"]), reverse=True)
+    requests = [i for i in newest_first if any(h["requests"] for h in i["conversation"]["hosting"])]
+    invitations = [i for i in newest_first if i["conversation"]["my_state"] == INVITED]
+    return {
+        "invitations": invitations,
+        "requests": requests,
+        "asked": [i for i in newest_first if i["conversation"]["my_state"] == ASKED],
+        "conversations": [items[key] for key in ((s, c) for _at, s, c in page) if key in items],
+        "next_offset": offset + limit if len(recent) > offset + limit else None,
+        "waiting": len(invitations) + sum(
+            len({q["id"] for h in i["conversation"]["hosting"] for q in h["requests"]}) for i in requests),
+    }
 
 
 def kept_for_replies(model):

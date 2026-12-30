@@ -120,6 +120,21 @@
 .cvd-tab.is-active {
   color: var(--cl-accent);
 }
+/* How many conversations wait for an answer. */
+.cvd-tab__count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 5px;
+  padding: 3px 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--cl-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+}
 .cvd-tab.is-active::after {
   background: var(--cl-accent);
 }

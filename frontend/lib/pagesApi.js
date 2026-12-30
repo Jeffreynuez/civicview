@@ -932,6 +932,13 @@ export async function fetchPeopleToInvite(surface, commentId, asIdentity, query 
   });
 }
 
+// The Conversations page (2026-12-29) for one signed-in account:
+// { invitations, requests, asked, conversations, next_offset, waiting }.
+// Only conversations is paged; next_offset is null on the last page.
+export async function fetchMyConversations(asIdentity, offset = 0) {
+  return request(`/api/conversations/mine?as_identity=${asIdentity}&offset=${offset}`);
+}
+
 export async function dismissPreClaimArchive(officialId) {
   return request(
     `/api/pages/${encodeURIComponent(officialId)}/citizen-polls/dismiss-archive`,

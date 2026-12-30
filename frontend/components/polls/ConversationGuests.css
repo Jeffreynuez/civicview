@@ -1,6 +1,9 @@
 /* Guests in a conversation (2026-12-28), at the end of the replies under
    a comment. Colors come from the app's own tokens (app/globals.css). */
 .convo { margin-top: 8px; font-size: 12px; line-height: 1.4; color: var(--cl-text); }
+.convo-who { font-size: 11.5px; line-height: 1.5; color: var(--cl-text-light); overflow-wrap: anywhere; }
+.convo-who__name { font-weight: 600; color: var(--cl-text); }
+.thread__replies > .convo-who { margin: 2px 0 6px; }
 .convo-strip {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px;
   padding: 10px;

@@ -65,7 +65,7 @@ import { formatDistrict } from '../../lib/usStates';
 import IdentityPicker, { PostingAsPicker } from '../IdentityPicker';
 import PostActionsMenu from '../PostActionsMenu';
 import CitizenName from '../CitizenCard';
-import ConversationGuests, { guestHow, needsAnswer, requestCount } from './ConversationGuests';
+import ConversationGuests, { WhoIsIn, guestHow, needsAnswer, requestCount } from './ConversationGuests';
 import { serverDate } from '../../lib/serverTime';
 // Thread chrome styles live in FeedCard.css; import here so the
 // shared thread is styled on every surface it mounts (rep/candidate
@@ -964,6 +964,9 @@ function CommentRow({
         {showReplies ? '⯆' : '⯈'} {showReplies ? 'Hide' : 'Show'} replies ({replies.length})
         {!showReplies && asking > 0 && ` · ${asking} ${asking === 1 ? 'request' : 'requests'} to join`}
       </button>
+      {/* The replies name its two sides already, so the line is for
+          conversations with guests: one may not have replied yet. */}
+      {showReplies && conversation?.people?.some((p) => p.guest) && <WhoIsIn people={conversation.people} />}
       {showReplies && (
         <div className="thread__replies-list">
           {replies.map((r) => (

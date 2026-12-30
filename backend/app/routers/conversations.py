@@ -7,6 +7,7 @@
 conversation hangs under. Every change answers with the conversation as
 the caller now sees it, the same shape the comment lists send.
 
+  GET  /api/conversations/mine?as_identity=&offset=         the Conversations page
   GET  /api/conversations/{surface}/{comment_id}            as the caller sees it
   The person asking or invited (their citizen account):
   POST .../ask        ask to join
@@ -36,7 +37,7 @@ from __future__ import annotations
 import logging
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -45,7 +46,7 @@ from app.auth_candidate import get_optional_candidate
 from app.auth_citizen import get_optional_citizen
 from app.db import get_db
 from app.models.pages import CandidateAccount, CitizenAccount, RepAccount
-from app.schemas.pages import ConversationRead
+from app.schemas.pages import ConversationRead, MyConversations
 from app.services import conversations as convo
 from app.services import notifications_inapp as notices
 from app.services import page_lifecycle
@@ -145,6 +146,22 @@ def _notify(bg: BackgroundTasks, db: Session, emit) -> None:
     except Exception:
         db.rollback()
         logger.exception("guest notice failed")
+
+
+@router.get("/mine", response_model=MyConversations)
+def my_conversations(
+    response: Response,
+    as_identity: Literal["citizen", "rep", "candidate"] = "citizen",
+    offset: int = Query(default=0, ge=0, le=2 * convo.MINE_MAX),
+    db: Session = Depends(get_db), viewer: Viewer = Depends(),
+):
+    """One signed-in account's invitations, requests and conversations.
+    Asking for an account you are not signed in to is a 401."""
+    account = viewer.all[as_identity]
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to see your conversations.")
+    response.headers["Cache-Control"] = "private, no-store"
+    return MyConversations(**convo.conversations_of(db, as_identity, account, offset=offset))
 
 
 @router.get("/{surface}/{comment_id}", response_model=ConversationRead)
