@@ -113,7 +113,7 @@ def main() -> int:
         db = SessionLocal()
         check(db.query(CitizenWaitlist).count() == 0, "not added to the waitlist")
         db.close()
-        check(all("resend.com" in url for url, _ in sent), f"only the admin email goes out: {[u for u, _ in sent]}")
+        check(all(url == "https://api.resend.com/emails" for url, _ in sent), f"only the admin email goes out: {[u for u, _ in sent]}")
 
         # 2. bad input
         for changes, words in (
