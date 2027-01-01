@@ -21,11 +21,16 @@ Postgres we short-circuit this pass (Alembic is the right tool).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import weakref
 from pathlib import Path
-from typing import Generator, Optional
+from typing import AsyncGenerator, Optional
 
+from anyio import CancelScope, CapacityLimiter
+from anyio.to_thread import run_sync as _run_in_thread
+from fastapi import HTTPException
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 from sqlalchemy.sql.elements import ClauseElement
@@ -79,6 +84,37 @@ _connect_args = (
     else {"connect_timeout": 10}
 )
 
+# How database connections are shared out (2027-01-01).
+#
+# REQUEST_DB_SLOTS requests may use the database at the same moment.
+# Anyone past that waits their turn in get_db() below, holding nothing
+# while they wait. The pool keeps one connection for each of them, so a
+# request that has its turn never waits for a connection.
+#
+# EXTRA_DB_CONNECTIONS are opened only when needed, for work that does
+# not go through get_db(): background jobs, tasks that run after a
+# response, stored-vote reads, and a few short reads in async endpoints.
+#
+# Keep the two together well under half of the database's connection
+# limit (about 100 on every Render plan up to 4 GB). During a deploy the
+# old and the new copy of the API are both connected.
+REQUEST_DB_SLOTS = 20
+EXTRA_DB_CONNECTIONS = 15
+
+# How long a request waits for its turn before it is told CivicView is
+# busy. Shorter than the 45 seconds the frontend waits for an answer
+# (REQUEST_TIMEOUT_MS in frontend/lib/http.js), so people see the reason.
+DB_TURN_WAIT_SECONDS = 20.0
+DB_BUSY_DETAIL = "CivicView is very busy right now. Try again in a moment."
+
+# An in-memory SQLite database (a few tests) has a pool of its own kind
+# that takes no size.
+_pool_args = (
+    {} if DATABASE_URL.startswith("sqlite") and (
+        ":memory:" in DATABASE_URL or DATABASE_URL.rstrip("/") == "sqlite:")
+    else {"pool_size": REQUEST_DB_SLOTS, "max_overflow": EXTRA_DB_CONNECTIONS}
+)
+
 # pool_pre_ping tests a pooled connection with a cheap round trip
 # before handing it out. Render's Postgres (and any network hop) can
 # drop an idle connection; without the ping, the first request after
@@ -86,6 +122,7 @@ _connect_args = (
 # (audit O7).
 engine = create_engine(
     DATABASE_URL, connect_args=_connect_args, pool_pre_ping=True, future=True,
+    **_pool_args,
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
@@ -132,17 +169,66 @@ class Base(DeclarativeBase):
     pass
 
 
-def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency. Yields a DB session and closes it after the
-    request completes, even on exceptions."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
 logger = logging.getLogger(__name__)
+
+# The line for the database, one per event loop. The API runs one event
+# loop; tests start several, and an asyncio semaphore belongs to the loop
+# that first waited on it.
+_db_turns: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _turns() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    turns = _db_turns.get(loop)
+    if turns is None:
+        turns = _db_turns[loop] = asyncio.Semaphore(REQUEST_DB_SLOTS)
+    return turns
+
+
+async def get_db() -> AsyncGenerator[Session, None]:
+    """FastAPI dependency. Waits for a turn at the database, yields a
+    session, and closes it after the request completes, even on
+    exceptions.
+
+    Why there is a line (2027-01-01): a request uses its session from
+    several worker threads, one step at a time, and keeps its connection
+    between the steps. Without a line, enough requests at once could fill
+    every worker thread with requests waiting for a connection, while the
+    requests that held the connections waited for a thread. Nothing moved
+    until the pool gave up. Now a request holds neither while it waits,
+    and one that has its turn always has a connection, so it can finish.
+
+    Use this in any endpoint that reads or writes the database. Do not
+    use it in an async endpoint that waits on an outside service first
+    (Congress.gov, a geocoder): it would hold its turn through that wait.
+    Open `with SessionLocal() as db:` after the wait instead, with no
+    `await` inside the block. And never wait for a second turn while
+    holding one.
+    """
+    turns = _turns()
+    try:
+        async with asyncio.timeout(DB_TURN_WAIT_SECONDS):
+            await turns.acquire()
+    except TimeoutError:
+        logger.warning("Database line: a request waited %.0f seconds and was turned away.",
+                       DB_TURN_WAIT_SECONDS)
+        raise HTTPException(status_code=503, detail=DB_BUSY_DETAIL,
+                            headers={"Retry-After": "5"}) from None
+    try:
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            # In a thread, because closing rolls back over the network. It
+            # gets a limiter of its own so it never waits for a free
+            # worker thread, and the shield lets it finish when the
+            # request was cancelled.
+            with CancelScope(shield=True):
+                await _run_in_thread(db.close, limiter=CapacityLimiter(1))
+    finally:
+        turns.release()
 
 
 # Keywords/expressions we pass through unquoted when they appear as a

@@ -940,6 +940,13 @@ Pinecone memory records (search "sandbox quirk" / "fuse cache" /
   BOOLEAN NOT NULL columns must use `server_default=expression.false()`
   or Postgres rejects the migration. See the "Failed to fetch"
   incident notes in the handoff.
+- **Requests line up for the database** (2027-01-01, `get_db` in
+  `backend/app/db.py`). `REQUEST_DB_SLOTS` requests use it at once and
+  the rest wait, holding no thread and no connection; after 20 seconds
+  the answer is a 503 that says CivicView is busy. An async endpoint that
+  waits on an outside service first (Congress.gov, a geocoder) must not
+  take `get_db`: open `with SessionLocal() as db:` after the wait, with
+  no `await` inside. `tests/test_database_line.py` checks both.
 - **Member votes** (Votes tab, party-line figure, Compare) come from the
   stored House Clerk and Senate roll calls, not a live third-party call;
   `GET /api/admin/roll-calls` shows what is stored.
