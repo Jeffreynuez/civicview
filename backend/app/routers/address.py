@@ -1,10 +1,9 @@
 # CivicView — Copyright (c) 2026 Jeffrey De La Nuez. All rights reserved.
 # Proprietary and confidential. See LICENSE at the repository root.
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Query
 
-from app.db import get_db
+from app.db import SessionLocal
 from app.services import lifecycle_rosters
 from app.services.geocode_service import GeocodeService
 from app.services.congress_service import CongressService
@@ -25,7 +24,6 @@ async def lookup_address(
             "or just a city / town name."
         ),
     ),
-    db: Session = Depends(get_db),
 ):
     """
     Resolve an address-or-place query to:
@@ -61,7 +59,11 @@ async def lookup_address(
     members = await congress.get_members_by_state(state_code)
     # Nobody who has left office is anyone's current official
     # (2026-10-15), even before the roster refresh drops them.
-    members, gone = lifecycle_rosters.filter_congress_members(members, lifecycle_rosters.departed_ids(db))
+    # A short session of its own, opened after the waits above and with no
+    # await inside: see app.db.get_db.
+    with SessionLocal() as db:
+        departed = lifecycle_rosters.departed_ids(db)
+    members, gone = lifecycle_rosters.filter_congress_members(members, departed)
 
     # Step 3: Find the specific district representative
     my_rep = None

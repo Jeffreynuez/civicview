@@ -5,10 +5,9 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Query
 
-from app.db import get_db
+from app.db import SessionLocal
 from app.services import lifecycle_rosters, page_lifecycle
 from app.services.congress_service import CongressService
 
@@ -16,11 +15,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 service = CongressService()
 
+# These endpoints wait on Congress.gov, so they take no turn at the
+# database through that wait (see app.db.get_db). Each opens a session
+# for its own short read afterwards, with no await inside the block.
+
 
 @router.get("/members")
 async def get_members(
     state: str = Query(..., description="Two-letter state code (e.g., FL, TX, CA)"),
-    db: Session = Depends(get_db),
 ):
     """Get all Congress members for a state."""
     state = state.upper()
@@ -30,7 +32,9 @@ async def get_members(
     members = await service.get_members_by_state(state)
     # Someone who has left office is nobody's current member, even
     # before the roster catches up (2026-10-15); their seat reads vacant.
-    members, gone = lifecycle_rosters.filter_congress_members(members, lifecycle_rosters.departed_ids(db))
+    with SessionLocal() as db:
+        departed = lifecycle_rosters.departed_ids(db)
+    members, gone = lifecycle_rosters.filter_congress_members(members, departed)
     # House districts with nobody seated (0 = an at-large seat), so the
     # map can say a seat is vacant instead of that a member is missing.
     vacant = await service.get_house_vacancies(state, members)
@@ -40,7 +44,7 @@ async def get_members(
 
 
 @router.get("/members/all")
-async def get_all_members(db: Session = Depends(get_db)):
+async def get_all_members():
     """Return a lightweight index of all current Congress members (for global search).
 
     Former members stay findable by search until their page is archived
@@ -48,30 +52,32 @@ async def get_all_members(db: Session = Depends(get_db)):
     entry with former_title set; once archived they are left out. Members
     the roster already dropped come from /api/former/search-index."""
     members = await service.get_all_members()
-    archived = page_lifecycle.archived_keys_lower(db)
-    departed = lifecycle_rosters.departed_ids(db)
-    if archived or departed:
-        out = []
-        for m in members:
-            key = str(m.get("bioguide_id") or "").lower()
-            if key in archived:
-                continue
-            if key in departed:
-                block = page_lifecycle.lifecycle_block(db, m.get("bioguide_id")) or {}
-                m = {**m, "former_title": block.get("title")}
-            out.append(m)
-        members = out
+    with SessionLocal() as db:
+        archived = page_lifecycle.archived_keys_lower(db)
+        departed = lifecycle_rosters.departed_ids(db)
+        if archived or departed:
+            out = []
+            for m in members:
+                key = str(m.get("bioguide_id") or "").lower()
+                if key in archived:
+                    continue
+                if key in departed:
+                    block = page_lifecycle.lifecycle_block(db, m.get("bioguide_id")) or {}
+                    m = {**m, "former_title": block.get("title")}
+                out.append(m)
+            members = out
     return {"count": len(members), "members": members}
 
 
 @router.get("/members/{bioguide_id}")
-async def get_member_detail(bioguide_id: str, db: Session = Depends(get_db)):
+async def get_member_detail(bioguide_id: str):
     """Get detailed information for a specific Congress member."""
     member = await service.get_member_detail(bioguide_id)
     if not member:
         raise HTTPException(status_code=404, detail=f"Member {bioguide_id} not found")
     # Former members (2026-10-15): the title, dates and archive state.
-    block = page_lifecycle.lifecycle_block(db, bioguide_id)
+    with SessionLocal() as db:
+        block = page_lifecycle.lifecycle_block(db, bioguide_id)
     if block:
         member = {**member, "lifecycle": block, "former_member": member.get("former_member") or block.get("former")}
     # The detail payload has no `state` (the list endpoint does), so a
